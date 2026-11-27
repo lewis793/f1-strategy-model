@@ -1,0 +1,12 @@
+[build-system]
+requires = ["maturin>=1.5,<2"]
+build-backend = "maturin"
+
+[project]
+name = "f1core"
+version = "0.1.0"
+requires-python = ">=3.10"
+description = "Rust strategy engine for f1strat (pit-stop optimiser, SC re-planning, race simulation)"
+
+[tool.maturin]
+features = ["pyo3/extension-module"]

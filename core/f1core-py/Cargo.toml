@@ -1,0 +1,12 @@
+[package]
+name = "f1core-py"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "f1core"
+crate-type = ["cdylib"]
+
+[dependencies]
+engine = { package = "f1core", path = "../f1core" }
+pyo3 = { version = "0.27", features = ["extension-module", "abi3-py310"] }

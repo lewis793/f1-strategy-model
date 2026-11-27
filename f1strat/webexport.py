@@ -1,0 +1,302 @@
+"""Build the web app's data: precomputed JSON for every default view + the Python bundle
+the in-browser worker runs for anything custom.
+
+    python -m f1strat web            # -> web/public/data/ (then: cd web && npm run build)
+
+Layout (all small JSON files, fetched on demand and cached by the browser):
+
+    index.json                    races, circuits and their defaults, SC risk table, meta
+    planner/{season}-{circuit}.json  default planner result (typical front-runner sets) + field
+    inv/{season}-{circuit}.json   every driver's reconstructed tyre sets for that weekend
+    replay/{session_key}.json     race laps (columns), stints, events, sets, result, winner's picks
+    eval.json, insights.json      held-out evaluation, scorecard, undercuts, overtaking
+    model/{circuit}.json          tyre curves by season and race progress, pit losses, raw bins
+    py/bundle.zip                 f1strat + model artifacts for the Pyodide worker
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import time
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from . import config, openf1
+from .config import DRY_COMPOUNDS
+from . import core
+from .webapi import clean, engine_grids, field, planner, race_columns
+
+WEB_DATA = config.ROOT / "web" / "public" / "data"
+PY_MODULES = ["__init__", "config", "model", "strategy", "tyres", "safety", "racesim", "position", "weekend",
+              "dataset", "openf1", "fetch", "evaluate", "webapi", "echarts"]
+
+
+def slug(s: str) -> str:
+    return "".join(ch if ch.isalnum() else "_" for ch in str(s))
+
+
+def _dump(path: Path, obj) -> int:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    txt = json.dumps(clean(obj), separators=(",", ":"), allow_nan=False)
+    path.write_text(txt, encoding="utf-8")
+    return len(txt)
+
+
+def build_web_data(out: Path = WEB_DATA, verbose: bool = True, only: set[str] | None = None) -> None:
+    from .evaluate import actual_strategies, load_results, pit_loss_lookup, race_result
+    from .fetch import finished_races
+    from .model import LapModel
+    from .position import OvertakeModel
+    from .safety import SCModel, events_table
+    from .tyres import Inventory, driver_inventories
+
+    t0 = time.time()
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    laps = pd.read_parquet(config.LAPS_PATH)
+    pits = pd.read_parquet(config.PIT_STOPS_PATH)
+    model = LapModel.load(config.MODEL_PATH, config.MODEL_META_PATH)
+    sc = SCModel.load(config.SC_MODEL_PATH)
+    overtake = OvertakeModel.load(config.OVERTAKE_PATH)
+    events = pd.read_parquet(config.EVENTS_PATH) if config.EVENTS_PATH.exists() else events_table(laps)
+    sessions = {s["session_key"]: s for s in finished_races(sorted(laps["Season"].unique()))}
+    do = (lambda k: only is None or k in only)
+
+    def log(msg):
+        if verbose:
+            print(f"[{time.time() - t0:6.0f}s] {msg}", flush=True)
+
+    # ------------------------------------------------------------------ index
+    races = (laps.groupby("SessionKey").agg(Season=("Season", "first"), Circuit=("Circuit", "first"),
+                                            Date=("RaceDate", "first"), Laps=("TotalLaps", "first"))
+             .sort_values("Date").reset_index())
+    circuits = sorted(laps["Circuit"].unique())
+    seasons = sorted(int(s) for s in laps["Season"].unique())
+    circ_info = {}
+    for c in circuits:
+        h = laps[laps["Circuit"] == c]
+        circ_info[c] = {"laps": int(h["TotalLaps"].mode().iloc[0]),
+                        "temp": float(round(h["TrackTemp"].median(), 0)) if h["TrackTemp"].notna().any() else 35.0,
+                        "pit_loss": {str(s): round(pit_loss_lookup(pits, c, s), 1) for s in seasons}}
+        circ_info[c]["sc"] = {k: v for k, v in sc.summary(c, circ_info[c]["laps"]).items()
+                              if k in ("p_any", "p_SC", "p_VSC", "p_RED", "races_observed")}
+    last = races.iloc[-1]
+    index = {"built": datetime.now(timezone.utc).isoformat(timespec="minutes"),
+             "last_race": {"season": int(last["Season"]), "circuit": last["Circuit"],
+                           "date": pd.Timestamp(last["Date"]).strftime("%d %b %Y")},
+             "seasons": seasons, "circuits": circ_info,
+             "races": [{"sk": int(r.SessionKey), "season": int(r.Season), "circuit": r.Circuit,
+                        "date": pd.Timestamp(r.Date).strftime("%Y-%m-%d"), "laps": int(r.Laps)} for r in races.itertuples()],
+             "typical": {"front": Inventory.typical(True).sets, "midfield": Inventory.typical(False).sets},
+             "pit_factor": sc.pit_factor, "compounds": model.compounds,
+             "n_races": int(laps["SessionKey"].nunique()),
+             "sc_params": {c: core.sc_params(sc, c) for c in circuits},
+             "overtake": {"intercept": overtake.intercept, "b_adv": overtake.b_adv, "b_gap": overtake.b_gap,
+                          "lap_noise": overtake.lap_noise, "circuit": overtake.circuit, "season": overtake.season,
+                          "start_gaps": overtake.start_gaps(25)}}
+    _dump(out / "index.json", index)
+    log("index.json")
+
+    # ------------------------------------------------------------------ weekend inventories
+    inv_by = {}
+    for r in races.itertuples():
+        sess = sessions.get(r.SessionKey)
+        try:
+            invs = driver_inventories(sess) if sess else {}
+        except Exception:  # noqa: BLE001
+            invs = {}
+        try:
+            names = {int(x["driver_number"]): (x["name_acronym"], x.get("team_name") or "")
+                     for x in openf1.cached_get("drivers", {"session_key": int(r.SessionKey)}, str(int(r.SessionKey)))}
+        except Exception:  # noqa: BLE001
+            names = {}
+        inv_by[(int(r.Season), r.Circuit)] = [
+            {"number": n, "driver": names.get(n, (str(n), ""))[0], "team": names.get(n, ("", ""))[1],
+             "sets": {c: [int(a) for a in v.ages(c)] for c in DRY_COMPOUNDS}} for n, v in sorted(invs.items())]
+        if do("inv"):
+            _dump(out / "inv" / f"{int(r.Season)}-{slug(r.Circuit)}.json", inv_by[(int(r.Season), r.Circuit)])
+    log("inventories")
+
+    # ------------------------------------------------------------------ planner defaults
+    if do("planner"):
+        front = Inventory.typical(True).sets
+        for season in seasons:
+            for c in circuits:
+                ci = circ_info[c]
+                p = planner(model, sc, circuit=c, season=season, total=ci["laps"], pit_loss=ci["pit_loss"][str(season)],
+                            track_temp=ci["temp"], inventory=front, max_stops=3, use_sc=True, sc_scale=1.0)
+                p["field"] = field(laps, model, c, season)
+                eg = engine_grids(model, c, season, ci["laps"])
+                p["engine"] = eg["meta"]
+                (out / "grid").mkdir(parents=True, exist_ok=True)
+                (out / "grid" / f"{season}-{slug(c)}.bin").write_bytes(eg["bytes"])
+                _dump(out / "planner" / f"{season}-{slug(c)}.json", p)
+            log(f"planner {season}")
+
+    # ------------------------------------------------------------------ replays
+    if do("replay"):
+        for i, r in enumerate(races.itertuples(), 1):
+            sk = int(r.SessionKey)
+            race = laps[laps["SessionKey"] == sk]
+            try:
+                result = race_result(sk)
+            except Exception:  # noqa: BLE001
+                result = {}
+            acts = actual_strategies(race)
+            acts["pos"] = acts["DriverNumber"].map(result)
+            acts["Team"] = acts["Driver"].map(race.groupby("Driver")["Team"].first())
+            acts = acts.sort_values("pos", na_position="last")
+            ev = events[events["SessionKey"] == sk]
+            ev_list = [[int(e.start), int(e.end), e.kind] for e in ev.itertuples(index=False)]
+            pl = pit_loss_lookup(pits, r.Circuit, int(r.Season))
+            inv = inv_by.get((int(r.Season), r.Circuit), [])
+            payload = {"sk": sk, "season": int(r.Season), "circuit": r.Circuit, "total": int(r.Laps),
+                       "pit_loss": pl, "events": ev_list, "inventories": inv,
+                       "drivers": [{"driver": a["Driver"], "number": int(a["DriverNumber"]), "team": a["Team"],
+                                    "pos": a["pos"], "strategy": a["strategy"], "pit_laps": a["pit_laps"],
+                                    "stints": [[c, int(n)] for c, n in a["stints"]], "ages": a["ages"],
+                                    "last_lap": a["last_lap"]} for _, a in acts.iterrows()],
+                       "laps": race_columns(race)}
+            dry = (race["IsClean"] & race["Compound"].isin(DRY_COMPOUNDS)).sum() >= 200
+            if dry:
+                payload["engine"] = replay_engine(race, model, sc, overtake, ev_list, pl)
+            if len(acts) and dry:
+                win = acts.iloc[0]
+                sets = next((x["sets"] for x in inv if x["number"] == int(win["DriverNumber"])), None)
+                try:
+                    payload["picks"] = {win["Driver"]: engine_replay(payload["engine"], index, out, win["Driver"],
+                                                                     sets or Inventory.typical(True).sets)}
+                except Exception as e:  # noqa: BLE001
+                    log(f"  picks failed {r.Circuit}: {e!r}")
+            n = _dump(out / "replay" / f"{sk}.json", payload)
+            if verbose and i % 10 == 0:
+                log(f"replay {i}/{len(races)} ({n / 1e3:.0f} kB last)")
+
+    # ------------------------------------------------------------------ evaluation / insights
+    if do("eval"):
+        res = load_results(config.EVAL_DIR)
+        ev_out = {}
+        for k, v in res.items():
+            if isinstance(v, pd.DataFrame):
+                d = v.reset_index()
+                ev_out[k] = {"columns": [str(c) for c in d.columns], "rows": d.astype(object).where(d.notna(), None).values.tolist()}
+            else:
+                ev_out[k] = v
+        _dump(out / "eval.json", ev_out)
+        log("eval.json")
+    if do("insights"):
+        from .scorecard import team_table
+        card = pd.read_parquet(config.SCORECARD_PATH) if config.SCORECARD_PATH.exists() else pd.DataFrame()
+        uc = pd.read_parquet(config.UNDERCUTS_PATH) if config.UNDERCUTS_PATH.exists() else pd.DataFrame()
+        ins = {"scorecard": _records(card), "undercuts": _records(uc),
+               "overtake": {"intercept": overtake.intercept, "b_adv": overtake.b_adv, "b_gap": overtake.b_gap,
+                            "circuit": overtake.circuit, "season": overtake.season, "n": overtake.n,
+                            "rate": overtake.rate}}
+        _dump(out / "insights.json", ins)
+        log("insights.json")
+
+    # ------------------------------------------------------------------ model page
+    if do("model"):
+        from .strategy import Optimiser, RaceSetup
+        for c in circuits:
+            total = circ_info[c]["laps"]
+            fr = [round(x, 1) for x in np.arange(0.1, 0.95, 0.1)]
+            curves = {}
+            for season in seasons:
+                opt = Optimiser(model, RaceSetup(c, season, total, 22.0))
+                curves[str(season)] = {}
+                for f in fr:
+                    cur = opt.compound_curves(lap=max(1, int(total * f)))
+                    curves[str(season)][str(f)] = {comp: g["Delta"].to_numpy() for comp, g in cur.groupby("Compound")}
+            raw = {}
+            here = laps[(laps["Circuit"] == c) & laps["IsClean"]].copy()
+            here["d"] = here["LapTimeFC"] - here.groupby(["SessionKey", "Driver"])["LapTimeFC"].transform("median")
+            here["bin"] = (here["TyreLife"] // 3) * 3 + 1.5
+            for (season, comp), g in here[here["Compound"].isin(DRY_COMPOUNDS)].groupby(["Season", "Compound"]):
+                b = g.groupby("bin")["d"].agg(["median", "size"]).query("size >= 8")
+                raw.setdefault(str(int(season)), {})[comp] = {"life": b.index.to_numpy(), "d": b["median"].to_numpy(),
+                                                              "n": b["size"].to_numpy()}
+            counts = here.groupby(["Season", "Compound"]).agg(laps=("LapTime", "size"), max_life=("TyreLife", "max"))
+            _dump(out / "model" / f"{slug(c)}.json", {
+                "circuit": c, "total": total, "fractions": fr, "curves": curves, "raw": raw,
+                "counts": [{"season": int(s), "compound": comp, "laps": int(v["laps"]), "max_life": int(v["max_life"])}
+                           for (s, comp), v in counts.iterrows()],
+                "pit_loss": {str(int(s)): g["PitLoss"].to_numpy() for s, g in pits[pits["Circuit"] == c].groupby("Season")}})
+        log("model curves")
+
+    # ------------------------------------------------------------------ python bundle
+    if do("py"):
+        build_py_bundle(out / "py" / "bundle.zip")
+        log("py bundle")
+
+
+def replay_engine(race: pd.DataFrame, model, sc, overtake, ev_list: list, pit_loss: float) -> dict:
+    """What the browser needs to re-run a past race: temperature, the race's own tyre
+    correction (oracle), the real neutralisations and the real field (pace, stints, gaps)."""
+    from .evaluate import ORACLE_PENALTY
+    from .racesim import field_from_race
+    from .weekend import CalibratedModel, fit_correction
+    corr = fit_correction(model, race, penalty=ORACLE_PENALTY)
+    oracle = CalibratedModel(model, corr)
+    cars = field_from_race(race, oracle, overtake)
+    season, circuit = int(race["Season"].iloc[0]), race["Circuit"].iloc[0]
+    return {"grid": f"{season}-{slug(circuit)}", "temp": float(race["TrackTemp"].median()), "pit_loss": pit_loss,
+            "correction": {"off": corr.off, "slope": corr.slope},
+            "windows": [[a, b, sc.pit_factor.get(k, 0.5)] for a, b, k in ev_list], "events": ev_list,
+            "field": [{"name": c.name, "pace": c.pace, "stints": [list(x) for x in c.stints], "ages": c.ages,
+                       "start_gap": c.start_gap, "team": c.team} for c in cars]}
+
+
+def engine_replay(eng: dict, index: dict, out: Path, driver: str, sets: dict, runs: int = 150) -> dict:
+    """The replay what-if for one driver, through exactly the inputs the browser uses."""
+    circuit = index["races"] and next(r["circuit"] for r in index["races"] if f'{r["season"]}-{slug(r["circuit"])}' == eng["grid"])
+    meta = json.loads((out / "planner" / f'{eng["grid"]}.json').read_text(encoding="utf-8"))["engine"]
+    grid = (out / "grid" / f'{eng["grid"]}.bin').read_bytes()
+    scp = index["sc_params"][circuit]
+    race = core.web_race(meta, temp=eng["temp"], pit_loss=eng["pit_loss"], inventory=sets, sc=scp)
+    oracle = core.web_race(meta, temp=eng["temp"], pit_loss=eng["pit_loss"], inventory=sets, sc=scp,
+                           correction=eng["correction"])
+    res = core.call("replay", race, grid, oracle=oracle, windows=eng["windows"])
+    names = [c["name"] for c in eng["field"]]
+    if driver in names and len(names) >= 8 and res.get("best"):
+        ov = index["overtake"]
+        season = int(eng["grid"].split("-")[0])
+        logit = ov["intercept"] + ov["circuit"].get(circuit, 0.0) + ov["season"].get(str(season), 0.0)
+        idx = names.index(driver)
+        actual = {"label": "actual", "stints": eng["field"][idx]["stints"], "ages": eng["field"][idx]["ages"]}
+        plans = [actual, {**res["replanned"], "label": "model pick (re-planned at SC)"},
+                 {**res["best"], "label": "best with hindsight (time)"}]
+        sim = {"race": {**oracle, "use_sc": False}, "cars": eng["field"], "focus": idx, "plans": plans,
+               "overtake": {"logit": logit, "b_adv": ov["b_adv"], "b_gap": ov["b_gap"], "lap_noise": ov["lap_noise"]},
+               "events": eng["events"], "runs": runs, "seed": 7}
+        res["sim"] = core.call("simulate", oracle, grid, sim=sim)
+    res["driver"] = driver
+    return res
+
+
+def _records(df: pd.DataFrame) -> dict:
+    if df is None or df.empty:
+        return {"columns": [], "rows": []}
+    d = df.copy()
+    for c in d.columns:
+        if d[c].dtype == object:
+            d[c] = d[c].astype(str)
+    return {"columns": [str(c) for c in d.columns], "rows": d.astype(object).where(d.notna(), None).values.tolist()}
+
+
+def build_py_bundle(path: Path) -> Path:
+    """f1strat sources + the model artifacts the worker loads (zip, extracted in Pyodide)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    root = config.ROOT
+    files = [root / "f1strat" / f"{m}.py" for m in PY_MODULES]
+    files += [config.MODEL_META_PATH, config.SC_MODEL_PATH, config.OVERTAKE_PATH, config.COMPOUNDS_PATH]
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for f in files:
+            if f.exists():
+                z.write(f, f.relative_to(root).as_posix())
+    return path
