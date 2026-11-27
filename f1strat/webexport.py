@@ -47,6 +47,27 @@ def _dump(path: Path, obj) -> int:
     return len(txt)
 
 
+def practice_corrections(model, races: pd.DataFrame) -> dict:
+    """Per race weekend ("{season}-{circuit}"): the wear-rate correction from that weekend's
+    practice long runs (``weekend.fit_practice_wear``), for the planner's practice toggle."""
+    from .weekend import fit_practice_wear
+    if not config.EXTRA_LAPS_PATH.exists():
+        return {}
+    ex = pd.read_parquet(config.EXTRA_LAPS_PATH)
+    ex = ex[ex["SessionName"].fillna("").str.startswith("Practice")]
+    out = {}
+    for r in races.itertuples():
+        fp = ex[ex["Weekend"] == r.SessionKey]
+        if fp.empty:
+            continue
+        c = fit_practice_wear(model, fp)
+        if c.slope:
+            out[f"{int(r.Season)}-{slug(r.Circuit)}"] = {
+                "off": {}, "slope": {k: round(v, 4) for k, v in c.slope.items()}, "laps": c.n_laps,
+                "runs": int(fp.groupby(["SessionKey", "DriverNumber", "Stint"]).ngroups)}
+    return out
+
+
 def build_web_data(out: Path = WEB_DATA, verbose: bool = True, only: set[str] | None = None) -> None:
     from .evaluate import actual_strategies, load_results, pit_loss_lookup, race_result
     from .fetch import finished_races
@@ -103,8 +124,9 @@ def build_web_data(out: Path = WEB_DATA, verbose: bool = True, only: set[str] | 
              "overtake": {"intercept": overtake.intercept, "b_adv": overtake.b_adv, "b_gap": overtake.b_gap,
                           "lap_noise": overtake.lap_noise, "circuit": overtake.circuit, "season": overtake.season,
                           "start_gaps": overtake.start_gaps(25)}}
+    index["practice_corr"] = practice_corrections(model, races)
     _dump(out / "index.json", index)
-    log("index.json")
+    log(f"index.json ({len(index['practice_corr'])} weekends with practice calibration)")
 
     # ------------------------------------------------------------------ weekend inventories
     inv_by = {}

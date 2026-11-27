@@ -15,7 +15,7 @@ what a team would have had before that weekend. Each model variant is scored on:
   the model. It is observational (drivers aren't randomly assigned strategies), so it is
   read alongside the others, with a bootstrap interval over races.
 
-    python -m f1strat rolling                      # all variants (~10 min)
+    python -m f1strat rolling                      # all variants (~20 min)
     python -m f1strat rolling --variants base,race_prog
 """
 
@@ -36,14 +36,45 @@ from .racesim import Car, TyreGrid, compare_strategies, field_from_race
 from .safety import SCModel
 from .strategy import Optimiser, RaceSetup
 from .tyres import Inventory, driver_inventories
-from .weekend import CalibratedModel, fit_correction
+from .weekend import CalibratedModel, fit_correction, fit_practice_wear
 
-VARIANTS: dict[str, tuple] = {
+VARIANTS: dict[str, tuple | dict] = {
     "base": (),
     "race_prog": ("race_prog",),
     "race_prog+team": ("race_prog", "team"),
     "team": ("team",),
+    "fuel_wear": ("fuel_wear",),
+    "practice": {"practice": True},
 }
+
+
+def _spec(v) -> tuple[tuple, dict, bool]:
+    """A variant is a tuple of terms, or {"terms": (...), "penalty": {kind: value},
+    "practice": bool} (practice: calibrate wear rates on that weekend's practice long runs)."""
+    if isinstance(v, dict):
+        return tuple(v.get("terms", ())), dict(v.get("penalty", {})), bool(v.get("practice", False))
+    return tuple(v), {}, False
+
+
+def stint_slopes(model, race: pd.DataFrame, min_laps: int = 8) -> pd.DataFrame:
+    """Per stint with >= min_laps clean laps: the real lap-time slope vs tyre life
+    (fuel-corrected, s/lap) and the model's. This is what decides stint lengths, and it is far
+    more sensitive to tyre-wear and fuel modelling than overall lap error."""
+    d = clean_dry(race)
+    d = d.assign(f=model.predict_delta(d))
+    rows = []
+    for (drv, stint), g in d.groupby(["DriverNumber", "Stint"]):
+        if len(g) < min_laps or g["TyreLife"].nunique() < min_laps:
+            continue
+        x = g["TyreLife"].to_numpy(float)
+        a = np.polyfit(x, g["LapTimeFC"].to_numpy(float), 1)[0]
+        p = np.polyfit(x, g["f"].to_numpy(float), 1)[0]
+        rows.append({"Compound": g["Compound"].iloc[0], "laps": len(g), "actual": a, "pred": p,
+                     "start_lap": int(g["LapNumber"].min())})
+    out = pd.DataFrame(rows)
+    if len(out):
+        out["err"] = out["pred"] - out["actual"]
+    return out
 
 
 @dataclass
@@ -87,11 +118,12 @@ def _ctx(sk, race, train_pits, events, sc, sessions) -> RaceCtx | None:
                    [(int(e.start), int(e.end), e.kind) for e in ev.itertuples(index=False)], acts, invs, lap1)
 
 
-def _race_variant(ctx: RaceCtx, model, sc, overtake, top_n: int, runs: int) -> tuple[dict, list[dict]]:
-    """Scores for one race under one trained model."""
+def _race_variant(ctx: RaceCtx, model, sc, overtake, top_n: int, runs: int, oracle) -> tuple[dict, list[dict]]:
+    """Scores for one race under one trained model. ``oracle`` (the race's own tyre
+    behaviour) is shared by all variants: scoring each against an oracle built from itself
+    favours whatever the variant already believes."""
     r = ctx.race
     lap = metrics(residuals(model, r))
-    oracle = CalibratedModel(model, fit_correction(model, r, penalty=ORACLE_PENALTY))
     scen = {"windows": ctx.wins}
     cars = field_from_race(r, oracle, overtake)
     names = [c.name for c in cars]
@@ -134,10 +166,17 @@ def _race_variant(ctx: RaceCtx, model, sc, overtake, top_n: int, runs: int) -> t
 
 
 def run(laps: pd.DataFrame, pits: pd.DataFrame, events: pd.DataFrame, sessions: dict,
-        variants: dict[str, tuple] | None = None, start: str = "2025-01-01", top_n: int = 5, runs: int = 120,
-        verbose: bool = True) -> dict:
+        variants: dict | None = None, start: str = "2025-01-01", top_n: int = 5, runs: int = 120,
+        verbose: bool = True, fast: bool = False) -> dict:
+    """``fast``: model fits + lap-level metrics only (lap error, stint slopes), no strategy
+    scoring; ~3 s per race and variant, for sweeping model settings."""
     variants = variants or VARIANTS
     compounds = load_compounds()
+    practice = None
+    if any(_spec(v)[2] for v in variants.values()):
+        from .config import EXTRA_LAPS_PATH
+        ex = pd.read_parquet(EXTRA_LAPS_PATH)
+        practice = ex[ex["SessionName"].fillna("").str.startswith("Practice")]
     dates = pd.to_datetime(laps["RaceDate"], utc=True)
     order = dates.groupby(laps["SessionKey"]).first().sort_values()
     tests = [sk for sk, d in order.items() if d >= pd.Timestamp(start, tz="UTC")]
@@ -153,17 +192,58 @@ def run(laps: pd.DataFrame, pits: pd.DataFrame, events: pd.DataFrame, sessions: 
         ctx = _ctx(sk, race, train_pits, events, sc, sessions)
         if ctx is None:
             continue
-        for name, terms in variants.items():
-            model = LapModel(kind="hier", terms=terms).fit(train, compounds=compounds)
-            overtake = OvertakeModel.fit(train, model)
-            rr, dd = _race_variant(ctx, model, sc, overtake, top_n, runs)
-            race_rows.append({**rr, "variant": name})
+        ref = LapModel(kind="hier").fit(train, compounds=compounds)       # common oracle
+        oracle = CalibratedModel(ref, fit_correction(ref, race, penalty=ORACLE_PENALTY))
+        for name, v in variants.items():
+            terms, pen, use_fp = _spec(v)
+            if terms or pen:
+                model = LapModel(kind="hier", terms=terms)
+                model.penalty.update(pen)
+                model.fit(train, compounds=compounds)
+            else:
+                model = ref
+            if use_fp:
+                fp = practice[practice["Weekend"] == sk]
+                if not fp.empty:
+                    model = CalibratedModel(model, fit_practice_wear(model, fp))
+            sl = stint_slopes(model, race)
+            slope_cols = {"slope_mae": float(sl["err"].abs().mean()) if len(sl) else np.nan,
+                          "slope_bias": float(sl["err"].mean()) if len(sl) else np.nan, "stints": len(sl)}
+            if fast:
+                lap = metrics(residuals(model, race))
+                race_rows.append({"SessionKey": sk, "Season": ctx.season, "Circuit": ctx.circuit, "MAE": lap["MAE"],
+                                  "laps": lap["laps"], **slope_cols, "variant": name})
+                continue
+            overtake = OvertakeModel.fit(train, ref)
+            rr, dd = _race_variant(ctx, model, sc, overtake, top_n, runs, oracle)
+            race_rows.append({**rr, **slope_cols, "variant": name})
             driver_rows += [{**d, "variant": name} for d in dd]
         if verbose:
             print(f"[{time.time() - t0:5.0f}s] {i}/{len(tests)} {ctx.season} {ctx.circuit}", flush=True)
     races = pd.DataFrame(race_rows)
     drivers = pd.DataFrame(driver_rows)
+    if fast:
+        return {"races": races, "drivers": drivers, "summary": summarise_fast(races)}
     return {"races": races, "drivers": drivers, "summary": summarise(races, drivers)}
+
+
+def summarise_fast(races: pd.DataFrame, base: str = "base", n: int = 2000, seed: int = 0) -> pd.DataFrame:
+    """Lap error and stint-slope error per variant, with the *paired* difference to ``base``
+    (same races) and a 90% interval from resampling races: small but real gains show up here."""
+    rng = np.random.default_rng(seed)
+    w = races.pivot_table(index="SessionKey", columns="variant", values=["MAE", "slope_mae", "slope_bias"])
+    rows = []
+    for v in races["variant"].unique():
+        row = {"variant": v, "races": int(w["slope_mae"][v].notna().sum()), "lap_MAE": w["MAE"][v].mean(),
+               "slope_MAE": w["slope_mae"][v].mean(), "slope_bias": w["slope_bias"][v].mean()}
+        if v != base and base in w["slope_mae"]:
+            for k in ("MAE", "slope_mae"):
+                d = (w[k][v] - w[k][base]).dropna().to_numpy()
+                bs = [d[rng.integers(0, len(d), len(d))].mean() for _ in range(n)]
+                row[f"d_{k}"] = d.mean()
+                row[f"d_{k}_lo"], row[f"d_{k}_hi"] = np.percentile(bs, [5, 95])
+        rows.append(row)
+    return pd.DataFrame(rows).set_index("variant")
 
 
 def _boot_diff(d: pd.DataFrame, flag: str, n: int = 2000, seed: int = 0) -> tuple[float, float, float]:

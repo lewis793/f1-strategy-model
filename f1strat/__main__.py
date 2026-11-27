@@ -208,14 +208,14 @@ def cmd_strategy(a):
         max_stops=a.max_stops, min_stops=a.min_stops,
     )
     if a.practice:
-        from .weekend import CalibratedModel, fit_correction, weekend_practice
+        from .weekend import CalibratedModel, fit_practice_wear, weekend_practice
         if race is None:
             sys.exit(f"No {a.season} race at {a.circuit} in OpenF1")
         fp = weekend_practice(race, total)
         if fp.empty:
             print("No usable practice long runs; using the historical prior only.")
         else:
-            corr = fit_correction(model, fp)
+            corr = fit_practice_wear(model, fp)
             print(f"Weekend calibration from {len(fp)} practice long-run laps:")
             print(corr.summary().to_string(float_format=lambda x: f"{x:+.3f}"))
             model = CalibratedModel(model, corr)

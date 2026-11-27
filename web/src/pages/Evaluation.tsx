@@ -99,9 +99,11 @@ function Body({ E }: { E: any }) {
           <div className="note">Each race is predicted by a model that has only seen earlier races. <b>Followed the model</b> is the
             model-independent check: places gained (lap 1 → finish, compared with drivers starting in the same place) by drivers whose
             real compound sequence matched the model's pick, minus those who didn't, with a 90% interval from resampling races.
-            It uses only real results, so it can't flatter the model; it is observational. Model variants: <code>base</code> is the
-            default; <code>race_prog</code> adds a per-race lap trend (fuel + track evolution), <code>team</code> adds team-specific tyre
-            wear. Neither improved things beyond noise.</div>
+            It uses only real results, so it can't flatter the model; it is observational. All variants are scored against the same
+            oracle. Model variants: <code>base</code> is the default; <code>practice</code> calibrates each compound's wear rate on that
+            weekend's practice long runs (the planner's practice toggle) and is best on every measure, though not yet beyond noise;
+            <code>race_prog</code> adds a per-race lap trend, <code>team</code> team-specific tyre wear, <code>fuel_wear</code> a wear rate
+            that depends on fuel load. None of the three history-only terms helps.</div>
           <Table rows={rolling} rowKey={(r: any) => r.variant} cols={[
             { key: "variant", label: "model" },
             { key: "lap_MAE", label: "lap error (s)", num: true, fmt: (v) => num(v, 3) },

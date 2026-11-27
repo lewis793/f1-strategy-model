@@ -53,7 +53,7 @@ from .model import GROUP, HIER_PENALTY, LapModel
 from .safety import SCModel, events_table
 from .strategy import ABBR, Optimiser, RaceSetup, Strategy
 from .tyres import Inventory, driver_inventories, inventory_check, weekend_sessions
-from .weekend import CalibratedModel, fit_correction, weekend_practice
+from .weekend import CalibratedModel, fit_correction, fit_practice_wear, weekend_practice
 
 SIM_RUNS = 120
 SIM_DRIVERS = 5          # top-N finishers whose strategy is swapped in the simulation
@@ -277,7 +277,7 @@ def run(laps: pd.DataFrame, pit_losses: pd.DataFrame, n_test: int = 16, use_prac
         sess = sessions[sk]
         total = int(race["TotalLaps"].iloc[0])
         fp = weekend_practice(sess, total) if use_practice else pd.DataFrame()
-        hier_fp = CalibratedModel(hier, fit_correction(hier, fp)) if len(fp) else hier
+        hier_fp = CalibratedModel(hier, fit_practice_wear(hier, fp)) if len(fp) else hier
         oracle = CalibratedModel(hier, fit_correction(hier, race, penalty=ORACLE_PENALTY))
 
         # lap-time accuracy and tyre-parameter error

@@ -25,7 +25,7 @@ from f1strat.strategy import ABBR, Optimiser, RaceSetup, Strategy, by_sequence
 from f1strat.tyres import Inventory, driver_inventories
 from f1strat.echarts import EC, EVENT_COLOR, PALETTE as LINE, show, stint_chart
 from f1strat.ui import keep
-from f1strat.weekend import CalibratedModel, fit_correction, weekend_practice
+from f1strat.weekend import CalibratedModel, fit_correction, fit_practice_wear, weekend_practice
 
 warnings.filterwarnings("ignore")
 st.set_page_config(page_title="F1 Strategy", layout="wide", initial_sidebar_state="expanded")
@@ -127,7 +127,7 @@ def practice_correction(session_key: int, _session: dict, total: int):
     fp = weekend_practice(_session, total)
     if fp.empty:
         return None, 0
-    return fit_correction(model, fp), len(fp)
+    return fit_practice_wear(model, fp), len(fp)
 
 
 @st.cache_resource(show_spinner="Optimising …", max_entries=32)

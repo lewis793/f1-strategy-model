@@ -200,30 +200,42 @@ works 35% of the time, 3+ laps later ~65–80%.
 
 ## How good is it
 
-**Rolling-origin evaluation** (`python -m f1strat rolling`, ~15 min): before every dry race
+**Rolling-origin evaluation** (`python -m f1strat rolling`, ~20 min): before every dry race
 since 2025 (40 races, 692 drivers), the model, SC model and overtaking model are retrained
-on earlier races only, then every finisher gets a pick for their own tyre sets.
+on earlier races only, then every finisher gets a pick for their own tyre sets. Every
+variant is scored against the *same* oracle (the base model corrected to the race's own
+laps); scoring each against an oracle built from itself flatters whatever it believes.
 
-| model | lap error | time lost, median | sim Δ places | loses ≥ ½ place | followed the model: places gained (90% interval) |
+| model | lap error | time lost, median | ≤ 5 s | sim Δ places | followed the model: places gained (90% interval) |
 |---|---|---|---|---|---|
-| **base (default)** | **0.521 s** | **0.56 s** | −0.49 | 15% | **+0.60** (+0.22 … +0.99) |
-| + per-race lap trend | 0.523 s | 1.47 s | −0.38 | 18% | +0.51 (+0.11 … +0.92) |
-| + team tyre wear | 0.522 s | 0.93 s | −0.54 | 14% | +0.62 (+0.27 … +0.97) |
-| + both | 0.524 s | 1.23 s | −0.48 | 16% | +0.63 (+0.26 … +1.01) |
+| base (default) | 0.521 s | 0.56 s | 77% | −0.49 | **+0.60** (+0.22 … +0.99) |
+| **+ practice wear calibration** | **0.515 s** | **0.26 s** | **81%** | **−0.52** | +0.59 (+0.18 … +1.00) |
+| + team tyre wear | 0.522 s | 0.97 s | 75% | −0.50 | +0.62 (+0.27 … +0.97) |
+| + per-race lap trend | 0.523 s | 1.07 s | 71% | −0.47 | +0.51 (+0.11 … +0.92) |
+| + fuel × wear | 0.519 s | 1.75 s | 70% | −0.43 | +0.58 (+0.19 … +0.99) |
 
 The last column is the check that can't flatter the model: drivers whose real compound
 sequence matched the model's pick gained **0.6 places more** (lap 1 → finish, vs drivers
 who started in the same place) than those who didn't, and the interval excludes zero. It
 is observational (teams choose strategies for reasons the model doesn't see), but it is
 real-world evidence that the picks are good. Matching only the *start* compound shows no
-such effect (−0.03, interval −0.40 … +0.33), so it's the whole plan that matters.
+such effect, so it's the whole plan that matters.
 
-Neither new term helped beyond noise. The per-race lap trend (estimating fuel burn and
-track evolution from the data) makes sense physically, but it competes with tyre age
-for the same signal within a stint and made degradation estimates noisier. The team term
-slightly helped the simulation and hurt time lost. Both stay available
-(`python -m f1strat train --terms team`), and the base model stays the default. See
-[ROADMAP.md](ROADMAP.md) for what's next.
+**Practice calibration** (`weekend.fit_practice_wear`; `strategy --practice`, the planner's
+practice toggle) is the only change that improves every measure: paired with base it saves
+0.55 s (90% interval −1.36 … +0.31) and gains 0.03 simulated places (−0.07 … +0.01) —
+consistent, but not yet beyond noise. It uses only how lap times *rise* within each
+practice long run (one intercept per run, since practice fuel loads are unknown) to adjust
+each compound's wear rate for that weekend. The earlier version also took compound
+offsets from practice and made picks worse: low-fuel soft runs looked like soft pace.
+
+The history-only terms don't help, and with a common oracle fuel × wear and the per-race
+lap trend are clearly worse. Why, from per-stint wear slopes ([ROADMAP.md](ROADMAP.md)):
+team wear deviations don't repeat from race to race (correlation 0.02); fuel × wear is
+real (stints lose ~0.03 s/lap early, ~0.06 late) but is mostly drivers managing pace in
+the opening stint, so the term credits it to the tyre and flips S-H into H-S. About 30%
+of wear error is the weekend's own behaviour — information practice (and, later, live
+laps) can supply and history can't.
 
 **Single split** (`python -m f1strat evaluate`): trained on the 75 races before the test
 window, tested on the 16 most recent (2026 Monaco → Kuala Lumpur).

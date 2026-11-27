@@ -41,6 +41,9 @@ export default function Planner({ index }: { index: any }) {
   const cars = ["Average car", ...Object.keys(teamCorr).sort()];
   const [car, setCar] = useState("Average car");
   const carOk = cars.includes(car) ? car : "Average car";
+  const practice = index.practice_corr?.[key] ?? null;
+  const [usePractice, setUsePractice] = useState(false);
+  const fpOn = usePractice && !!practice;
   useEffect(() => {
     setPit(defPit);
     setTemp(ci.temp);
@@ -60,11 +63,11 @@ export default function Planner({ index }: { index: any }) {
   }, [source, driver, invs, index]);
 
   const isDefault = !!base && Math.abs(pit - defPit) < 1e-9 && Math.abs(temp - ci.temp) < 1e-9 && maxStops === 3 &&
-    useSc && Math.abs(scale - 1) < 1e-9 && sets !== null && sameSets(sets, index.typical.front) && carOk === "Average car";
+    useSc && Math.abs(scale - 1) < 1e-9 && sets !== null && sameSets(sets, index.typical.front) && carOk === "Average car" && !fpOn;
   const invOk = sets === null || COMPOUNDS.filter((c) => (sets[c] ?? []).length > 0).length >= 2;
   const race = base?.engine && invOk ? webRace(base.engine, { temp, pit_loss: pit, inventory: sets, max_stops: maxStops,
     sc: index.sc_params[circuit], sc_scale: scale, use_sc: useSc,
-    correction: carOk === "Average car" ? null : mergeCorr(teamCorr[carOk]) }) : null;
+    correction: mergeCorr(carOk === "Average car" ? null : teamCorr[carOk], fpOn ? practice : null) }) : null;
   const eng = useEngine<any>("planner", !isDefault && race ? { op: "planner", body: { race }, grid: `grid/${key}.bin` } : null);
   const res = isDefault ? base : eng.data ?? base;
   const busy = !isDefault && eng.busy;
@@ -188,6 +191,17 @@ export default function Planner({ index }: { index: any }) {
         <Field label="Car (tyre behaviour)">
           <Select value={carOk} options={cars} onChange={setCar} />
         </Field>
+        {practice ? (
+          <>
+            <Toggle on={usePractice} onChange={setUsePractice}>Calibrate wear on this weekend's practice</Toggle>
+            {fpOn && (
+              <div className="note" style={{ margin: 0 }}>
+                {practice.runs} long runs: wear {COMPOUNDS.filter((c) => practice.slope[c] !== undefined)
+                  .map((c) => `${c[0]} ${signed(practice.slope[c] / 10, 3)}`).join(" · ")} s/lap vs history
+              </div>
+            )}
+          </>
+        ) : null}
         <h3>Tyre sets</h3>
         <Segmented value={source} options={invs?.length ? [...SOURCES] : SOURCES.slice(1) as any} onChange={setSource}
           format={(s) => ({ "Driver (weekend)": "Driver", "Typical front-runner": "Front", "Typical midfield": "Midfield", "Unlimited new": "New" }[s])} />
@@ -288,7 +302,7 @@ export default function Planner({ index }: { index: any }) {
             </div>
           )}
           <RaceSim index={index} base={base} res={res} circuit={circuit} season={season} gridKey={key} temp={temp} pit={pit}
-            sets={sets} maxStops={maxStops} useSc={useSc} scale={scale} candidates={[...chosenLabels, ...filtered.slice(0, 6).map((s) => s.label)]}
+            sets={sets} maxStops={maxStops} useSc={useSc} scale={scale} practice={fpOn ? practice : null} candidates={[...chosenLabels, ...filtered.slice(0, 6).map((s) => s.label)]}
             myDriver={source === "Driver (weekend)" ? invs?.find((x) => x.number === driver)?.driver : undefined} />
         </>
       )}
@@ -322,7 +336,7 @@ function SetsEditor({ sets, onChange }: { sets: Sets; onChange: (s: Sets) => voi
 
 function RaceSim(p: {
   index: any; base: any; res: any; circuit: string; season: number; gridKey: string; temp: number; pit: number;
-  sets: Sets | null; maxStops: number; useSc: boolean; scale: number; candidates: string[]; myDriver?: string;
+  sets: Sets | null; maxStops: number; useSc: boolean; scale: number; practice: any; candidates: string[]; myDriver?: string;
 }) {
   const [on, setOn] = useState(false);
   const field = p.base?.field;
@@ -361,14 +375,14 @@ function RaceSim(p: {
     });
     const labels = [...new Set(p.candidates)].filter((l) => strategies.some((s: any) => s.label === l)).slice(0, 8);
     const plans = labels.map((l) => strategies.find((s: any) => s.label === l)).map((s: any) => ({ label: s.label, stints: s.stints, ages: s.ages, gap: s.gap }));
-    // average-car grid: every car (incl. yours) adds its own team correction
+    // race grid: average car + this weekend's practice wear (if on); every car adds its own team correction
     const race = webRace(p.base.engine, { temp: p.temp, pit_loss: p.pit, inventory: p.sets, max_stops: p.maxStops,
-      sc: p.index.sc_params[p.circuit], sc_scale: p.scale, use_sc: p.useSc });
+      sc: p.index.sc_params[p.circuit], sc_scale: p.scale, use_sc: p.useSc, correction: mergeCorr(p.practice) });
     const logit = ov.intercept + (ov.circuit[p.circuit] ?? 0) + (ov.season[String(p.season)] ?? 0);
     return { op: "simulate", grid: `grid/${p.gridKey}.bin`,
       body: { sim: { race, cars, focus: order.indexOf(meD), plans, runs, seed: 7,
         overtake: { logit, b_adv: ov.b_adv, b_gap: ov.b_gap, lap_noise: ov.lap_noise } } } };
-  }, [on, field, p.res, meD, startPos, mode, runs, p.candidates.join("|"), p.temp, p.pit, p.sets, p.maxStops, p.useSc, p.scale]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [on, field, p.res, meD, startPos, mode, runs, p.candidates.join("|"), p.temp, p.pit, p.sets, p.maxStops, p.useSc, p.scale, p.practice]); // eslint-disable-line react-hooks/exhaustive-deps
   const sim = useEngine<any>("sim", req, 120);
   const [band, setBand] = useState<string | null>(null);
 

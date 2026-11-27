@@ -74,6 +74,8 @@ HIER_PENALTY = {
     "r_prog": 1.0,   # per-race lap trend (fuel burn + track evolution), nearly free
     "t_off": 200.0,  # team x compound offset per season (some cars suit some compounds)
     "t_deg": 200.0,  # team x compound degradation per season (tyre-friendly cars)
+    "g_fuelwear": 1e-3,   # tyre wear x fuel load, per compound (global)
+    "s_fuelwear": 100.0,  # ... per season, shrunk to the global effect
 }
 
 # Optional model terms (LapModel.terms):
@@ -85,7 +87,16 @@ HIER_PENALTY = {
 #     alone, so their sum is what's estimated (reported by ``LapModel.lap_trend``).
 #  "team": team x compound offset and degradation per season, shrunk to the field. Applied
 #     to a race through RaceSetup.team (no team = the average car).
-TERMS = ("race_prog", "team")
+#  "fuel_wear": tyre wear rate that depends on fuel load, per compound and season: tyre life
+#     x remaining-fuel fraction. The data says stints lose much less per lap early in the race
+#     (heavy car, managed pace: ~0.03 s/lap) than late (~0.06 s/lap); the base model has one
+#     wear rate for the whole race, so it over-rates long late stints and under-rates long
+#     opening ones.
+#     NOT default: it fits laps better but picks worse strategies (rolling evaluation,
+#     scored against common oracles). Much of the "low early wear" is drivers managing pace
+#     in the opening stint whatever tyre they're on; the term credits it to the tyre and
+#     starts flipping S-H into H-S. A shared (all-compound) version was no better.
+TERMS = ("race_prog", "team", "fuel_wear")
 
 DIRTY_AIR_S = 1.5   # gap to the car ahead below which a lap counts as (partly) in dirty air
 
@@ -182,6 +193,10 @@ def hier_design(df: pd.DataFrame, columns: dict[str, int] | None = None, coef: n
     # keeps whichever the model was trained with
     if terms is None or "race_prog" in terms:
         add(np.char.add("r:prog:", rk.astype(str)), prog, "r_prog")
+    if terms is None or "fuel_wear" in terms:
+        fuel = 1.0 - prog                     # fraction of the starting fuel still on board
+        add(np.char.add("g:lifefuel:", comp.astype(str)), life * fuel, "g_fuelwear")
+        add(np.char.add("s:lifefuel:", sc), life * fuel, "s_fuelwear")
     if (terms is None or "team" in terms) and "Team" in df:
         team = df["Team"].fillna("UNKNOWN").astype(str).to_numpy()
         tk = np.char.add(np.char.add(df["Season"].astype(str).to_numpy().astype(str), ":"),

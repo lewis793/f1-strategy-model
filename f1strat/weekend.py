@@ -2,13 +2,13 @@
 
 Historical data says how a circuit usually behaves; this weekend's practice says how
 this year's tyre allocation, cars and temperatures behave. We extract long runs from
-FP1–FP3 and fit a race-specific correction per compound,
+FP1–FP3 and fit a race-specific wear-rate correction per compound,
 
-    delta(c, life) += off[c] + slope[c] · life / 10,
+    delta(c, life) += slope[c] · life / 10        (fit_practice_wear)
 
-by ridge regression on the residuals of the historical model, shrunk towards zero
-as the race level of the hierarchical model. Little practice data → stays close to
-the prior; lots of clean long runs → moves towards what practice shows.
+from how lap times rise within each run, shrunk towards zero. Practice fuel loads are
+unknown, so run levels (and hence compound offsets) are not used. Little practice data →
+stays close to the prior; lots of clean long runs → moves towards what practice shows.
 
 ``fit_correction`` also accepts race laps, which the evaluation uses as an oracle
 (how good the strategy model would be if it knew the race's own tyre behaviour).
@@ -150,6 +150,48 @@ def fit_correction(model: LapModel, laps: pd.DataFrame, penalty: dict | None = N
         corr.n_laps[c] = int((df["Compound"] == c).sum())
     # A shift common to all compounds is absorbed by the intercepts and does not change
     # strategy rankings; only differences between compounds and slopes matter.
+    return corr
+
+
+# Ridge penalty for the practice wear-rate fit (per compound, slope in s per 10 laps of life).
+# Chosen on the 2025-26 rolling evaluation: 30 cut race-level wear error by ~10% and helped
+# in 64% of races; 10 was similar on average but noisier, 100 too timid.
+PRACTICE_PENALTY = 30.0
+
+
+def fit_practice_wear(model: LapModel, laps: pd.DataFrame, penalty: float = PRACTICE_PENALTY,
+                      n_iter: int = 3) -> WeekendCorrection:
+    """Per-compound wear-rate correction from practice long runs.
+
+    Each run (driver, session, stint) gets its own intercept: practice fuel loads differ
+    run to run and are unknown, so the level of a run says nothing reliable about the
+    compound. Only how fast lap times *rise* within a run (its slope vs tyre life, after
+    the model's own expectation) is used, so offsets between compounds stay with history.
+    Residuals are down-weighted beyond 1.5 robust SDs (traffic, a lift, a mistake).
+    """
+    df = laps[laps["Compound"].isin(DRY_COMPOUNDS)].dropna(subset=["LapTimeFC", "TyreLife"])
+    corr = WeekendCorrection()
+    if df.empty:
+        return corr
+    comps = [c for c in DRY_COMPOUNDS if (df["Compound"] == c).any()]
+    y = df["LapTimeFC"].to_numpy(float) - model.predict_delta(df)
+    life = df["TyreLife"].to_numpy(float) / LIFE_SCALE
+    run = (df["SessionKey"].astype(str) + "|" + df["DriverNumber"].astype(str) + "|"
+           + df["Stint"].astype(str)).to_numpy()
+    yc = y - pd.Series(y).groupby(run).transform("mean").to_numpy()
+    X = np.column_stack([(df["Compound"] == c).to_numpy(float) * life for c in comps])
+    Xc = X - pd.DataFrame(X).groupby(run).transform("mean").to_numpy()
+    w = np.ones(len(y))
+    beta = np.zeros(len(comps))
+    for _ in range(n_iter):
+        beta = np.linalg.solve((Xc * w[:, None]).T @ Xc + penalty * np.eye(len(comps)), (Xc * w[:, None]).T @ yc)
+        r = np.abs(yc - Xc @ beta)
+        sd = 1.4826 * np.median(r) + 1e-9
+        w = np.minimum(1.0, 1.5 * sd / np.maximum(r, 1e-9))
+    for i, c in enumerate(comps):
+        corr.off[c] = 0.0
+        corr.slope[c] = float(beta[i])
+        corr.n_laps[c] = int((df["Compound"] == c).sum())
     return corr
 
 
