@@ -1,32 +1,18 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
-  <title>F1 Strategy</title>
-  <link rel="icon" href="data:," />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.12.2/build/stlite.css" />
-  <style>
-    html, body { background: #0E1014; color: #E6E8EB; margin: 0; }
-    #boot { font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; padding: 2rem; opacity: .75; }
-  </style>
-</head>
-<body>
-  <div id="root"><div id="boot">Loading the F1 strategy workbench: Python runs in your browser,
-  so the first load takes 20–40 s (cached afterwards). Data as of 22 Nov 2026 (last race), built 27 Nov 2026.</div></div>
-  <script type="module">
-    import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.12.2/build/stlite.js";
-    mount({
-      requirements: [],
-      entrypoint: "app.py",
-      archives: [{ url: "./app.zip", format: "zip" }],
-      env: { F1STRAT_OFFLINE: "1" },
-      streamlitConfig: {
-        "theme.base": "dark", "theme.primaryColor": "#E10600",
-        "theme.backgroundColor": "#0E1014", "theme.secondaryBackgroundColor": "#181B22",
-        "theme.textColor": "#E6E8EB", "client.toolbarMode": "viewer",
-      },
-    }, document.getElementById("root"));
-  </script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>F1 Strategy</title>
+    <link rel="icon" href="data:," />
+    <link rel="preload" href="./data/index.json" as="fetch" crossorigin />
+    <meta name="color-scheme" content="dark" />
+    <script type="module" crossorigin src="./assets/index-D6-_4Hrs.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/react-ppAWL3zK.js">
+    <link rel="modulepreload" crossorigin href="./assets/echarts-BUE3VIrF.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-D6iIOtg3.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
 </html>
