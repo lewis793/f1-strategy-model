@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+  <title>F1 Strategy</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.12.2/build/stlite.css" />
+  <style>
+    html, body { background: #0E1014; color: #E6E8EB; margin: 0; }
+    #boot { font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; padding: 2rem; opacity: .75; }
+  </style>
+</head>
+<body>
+  <div id="root"><div id="boot">Loading the F1 strategy workbench: Python runs in your browser,
+  so the first load takes 20–40 s (cached afterwards). Data as of 22 Nov 2026 (last race), built 27 Nov 2026.</div></div>
+  <script type="module">
+    import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.12.2/build/stlite.js";
+    mount({
+      requirements: ["plotly", "scipy"],
+      entrypoint: "app.py",
+      archives: [{ url: "./app.zip", format: "zip" }],
+      env: { F1STRAT_OFFLINE: "1" },
+      streamlitConfig: {
+        "theme.base": "dark", "theme.primaryColor": "#E10600",
+        "theme.backgroundColor": "#0E1014", "theme.secondaryBackgroundColor": "#181B22",
+        "theme.textColor": "#E6E8EB", "client.toolbarMode": "viewer",
+      },
+    }, document.getElementById("root"));
+  </script>
+</body>
+</html>
