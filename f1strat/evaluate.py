@@ -258,7 +258,8 @@ def run(laps: pd.DataFrame, pit_losses: pd.DataFrame, n_test: int = 16, use_prac
         extra = extra[~extra["Weekend"].isin(set(test["SessionKey"]))]     # no test-weekend data
         if verbose:
             print(f"extra training laps (train weekends only): {len(extra):,}")
-    hier = LapModel(kind="hier").fit(train, extra=extra, compounds=compounds)
+    from .config import MODEL_TERMS
+    hier = LapModel(kind="hier", terms=MODEL_TERMS).fit(train, extra=extra, compounds=compounds)
     from .position import OvertakeModel
     overtake = OvertakeModel.fit(train, hier)
 

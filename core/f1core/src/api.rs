@@ -317,6 +317,21 @@ pub struct CarIn {
     #[serde(default)]
     pub ages: Vec<usize>,
     pub start_gap: f64,
+    /// optional car-specific tyre correction (e.g. the team terms of the lap model)
+    #[serde(default)]
+    pub correction: Option<Correction>,
+}
+
+fn corr_arrays(c: &Option<Correction>) -> Option<([f64; NC], [f64; NC])> {
+    c.as_ref().map(|c| {
+        let mut off = [0.0; NC];
+        let mut slope = [0.0; NC];
+        for k in 0..NC {
+            off[k] = c.off.get(NAMES[k]).copied().unwrap_or(0.0);
+            slope[k] = c.slope.get(NAMES[k]).copied().unwrap_or(0.0);
+        }
+        (off, slope)
+    })
 }
 
 #[derive(Deserialize)]
@@ -358,7 +373,7 @@ pub fn simulate_field(sim: &SimIn, buf: &[f64]) -> Result<Value, String> {
     let ov = Overtake { logit: sim.overtake.logit, b_adv: sim.overtake.b_adv, b_gap: sim.overtake.b_gap,
                         lap_noise: sim.overtake.lap_noise };
     let base: Vec<Car> = sim.cars.iter().map(|c| Ok(Car { name: c.name.clone(), pace: c.pace,
-        stints: parse_stints(&c.stints)?, ages: c.ages.clone(), start_gap: c.start_gap }))
+        stints: parse_stints(&c.stints)?, ages: c.ages.clone(), start_gap: c.start_gap, corr: corr_arrays(&c.correction) }))
         .collect::<Result<_, String>>()?;
     let events: Option<Vec<Event>> = sim.events.as_ref().map(|ev| ev.iter().map(|(a, b, k)| {
         (*a, *b, match k.as_str() { "SC" => 1, "VSC" => 2, _ => 3 })

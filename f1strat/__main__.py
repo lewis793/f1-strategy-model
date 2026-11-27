@@ -79,7 +79,9 @@ def cmd_train(a):
     from .safety import SCModel, events_table
     laps, pits = _load_tables()
     extra, compounds = _training_data(a)
-    m = LapModel(kind=a.kind, use_team=not a.no_team).fit(laps, verbose=True, extra=extra, compounds=compounds)
+    terms = tuple(t for t in (a.terms if a.terms is not None else ",".join(config.MODEL_TERMS)).split(",") if t)
+    m = LapModel(kind=a.kind, use_team=not a.no_team, terms=terms).fit(laps, verbose=True, extra=extra, compounds=compounds)
+    print(f"model terms: {terms or 'none'}")
     m.save(config.MODEL_PATH, config.MODEL_META_PATH)
     print(f"saved {config.MODEL_META_PATH}")
     sc = SCModel.fit(laps, events_table(laps), pits)
@@ -90,6 +92,27 @@ def cmd_train(a):
     om.save(config.OVERTAKE_PATH)
     print(f"saved {config.OVERTAKE_PATH}  (pace advantage {om.b_adv:.2f}/s, gap {om.b_gap:.2f}/s, "
           f"lap noise {om.lap_noise:.2f}s)")
+
+
+def cmd_rolling(a):
+    from .fetch import finished_races
+    from .rolling import VARIANTS, run
+    laps, pits = _load_tables()
+    events = pd.read_parquet(config.EVENTS_PATH) if config.EVENTS_PATH.exists() else None
+    if events is None:
+        from .safety import events_table
+        events = events_table(laps)
+    sessions = {s["session_key"]: s for s in finished_races(sorted(laps["Season"].unique()))}
+    names = a.variants.split(",") if a.variants else list(VARIANTS)
+    res = run(laps, pits, events, sessions, variants={n: VARIANTS[n] for n in names}, start=a.start, runs=a.runs)
+    out = config.EVAL_DIR / "rolling"
+    out.mkdir(parents=True, exist_ok=True)
+    for k in ("races", "drivers"):
+        res[k].to_parquet(out / f"{k}.parquet", index=False)
+    res["summary"].reset_index().to_parquet(out / "summary.parquet", index=False)
+    with pd.option_context("display.width", 250, "display.max_columns", 40):
+        print(res["summary"].T.to_string(float_format=lambda x: f"{x:.3f}"))
+    print(f"saved {out}")
 
 
 def cmd_web(a):
@@ -243,6 +266,7 @@ def main(argv=None):
     s = sub.add_parser("train")
     s.add_argument("--kind", choices=["hier", "xgb"], default="hier")
     s.add_argument("--no-team", action="store_true")
+    s.add_argument("--terms", help="comma list of optional model terms (default config.MODEL_TERMS; '' for none)")
     s.add_argument("--with-extra", action="store_true", help="also train on sprint/practice long-run laps")
     s.add_argument("--no-compounds", action="store_true", help="train without Pirelli C-numbers")
     s.set_defaults(fn=cmd_train)
@@ -265,6 +289,12 @@ def main(argv=None):
     s.add_argument("--no-sc", action="store_true", help="rank by green-flag time only")
     s.add_argument("--sc-scale", type=float, default=1.0, help="scale the neutralisation risk")
     s.set_defaults(fn=cmd_strategy)
+
+    s = sub.add_parser("rolling", help="rolling-origin evaluation (retrain before every test race)")
+    s.add_argument("--variants", help="comma list of model variants (default: all)")
+    s.add_argument("--start", default="2025-01-01")
+    s.add_argument("--runs", type=int, default=120)
+    s.set_defaults(fn=cmd_rolling)
 
     s = sub.add_parser("web", help="precompute the web app's data (web/public/data)")
     s.add_argument("--only", help="comma list of: inv,planner,replay,eval,insights,model,py")

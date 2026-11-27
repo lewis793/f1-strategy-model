@@ -50,6 +50,7 @@ class Car:
     ages: list[int] = field(default_factory=list)
     start_gap: float = 0.0                   # gap to the leader at the end of lap 1
     team: str = ""
+    corr: dict | None = None                 # car-specific tyre correction {off: {c: s}, slope: {c: s/10 laps}}
 
     @property
     def label(self) -> str:
@@ -104,9 +105,12 @@ def _tables(car: Car, tg: TyreGrid, N: int, pit_loss: float, events, pit_factor:
     if events and reacts:
         stints, ages = react(stints, ages, min(e[0] for e in events))
     delta = np.zeros(N + 1)
+    off = (car.corr or {}).get("off", {})
+    slope = (car.corr or {}).get("slope", {})
     for (c, s, e), a in zip(stints, ages):
         laps = np.arange(s, e + 1)
-        delta[s:e + 1] = tg.delta(c, laps, a + laps - s + 1)
+        lives = a + laps - s + 1
+        delta[s:e + 1] = tg.delta(c, laps, lives) + off.get(c, 0.0) + slope.get(c, 0.0) * np.clip(lives, 1, tg.L) / 10.0
     pit = np.zeros(N + 1)
     inlap = np.zeros(N + 1, bool)
     for _, _, e in stints[:-1]:
@@ -257,7 +261,8 @@ def _engine_sim(cars: list[Car], tg: TyreGrid, circuit: str, season: int, pit_lo
     sim = {"race": race, "focus": int(focus), "runs": int(runs), "seed": int(seed), "traffic": bool(traffic),
            "dirty": float(dirty), "plans": plans or [],
            "cars": [{"name": c.name, "pace": float(c.pace), "stints": [[x[0], int(x[1]), int(x[2])] for x in c.stints],
-                     "ages": [int(a) for a in (c.ages or [0] * len(c.stints))], "start_gap": float(c.start_gap)}
+                     "ages": [int(a) for a in (c.ages or [0] * len(c.stints))], "start_gap": float(c.start_gap),
+                     "correction": c.corr}
                     for c in cars],
            "overtake": {"logit": float(overtake.logit(circuit, season)), "b_adv": float(overtake.b_adv),
                         "b_gap": float(overtake.b_gap), "lap_noise": float(overtake.lap_noise)},
@@ -298,7 +303,7 @@ def compare_strategies(base_cars: list[Car], idx: int, plans: dict[str, tuple[li
     for name, (stints, ages) in plans.items():
         cars = list(base_cars)
         c0 = cars[idx]
-        cars[idx] = Car(c0.name, c0.pace, stints, ages, c0.start_gap, c0.team)
+        cars[idx] = Car(c0.name, c0.pace, stints, ages, c0.start_gap, c0.team, c0.corr)
         res = simulate(cars, tg, circuit, season, pit_loss, overtake, focus=idx, **kw)
         p = res.pos[:, idx]
         rows.append({"strategy": name, "label": cars[idx].label, "mean_pos": p.mean(), "median_pos": float(np.median(p)),
@@ -360,6 +365,8 @@ def field_from_race(race: pd.DataFrame, model, overtake) -> list[Car]:
         if not np.isfinite(gap):
             pos = p1.get(d, np.nan)
             gap = typical[int(pos) - 1] if np.isfinite(pos) and 1 <= pos <= 25 else typical[-1]
+        tm = str(team.get(d, ""))
+        corr = model.team_correction(tm, int(race["Season"].iloc[0])) if hasattr(model, "team_correction") else None
         cars.append(Car(d, float(pace[d]), stints_from_lengths(a["stints"], N), list(a["ages"]),
-                        float(gap), str(team.get(d, ""))))
+                        float(gap), tm, corr if corr and (corr["off"] or corr["slope"]) else None))
     return cars

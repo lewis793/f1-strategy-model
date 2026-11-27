@@ -71,7 +71,21 @@ HIER_PENALTY = {
     "r_deg": 600.0,  # race-level degradation slopes
     "k_off": 100.0,  # Pirelli compound number (C1..C6) offsets, shared across circuits
     "k_deg": 100.0,  # ... and degradation slopes
+    "r_prog": 1.0,   # per-race lap trend (fuel burn + track evolution), nearly free
+    "t_off": 200.0,  # team x compound offset per season (some cars suit some compounds)
+    "t_deg": 200.0,  # team x compound degradation per season (tyre-friendly cars)
 }
+
+# Optional model terms (LapModel.terms):
+#  "race_prog": each race gets its own lap-number trend. Fuel burn and track evolution are
+#     the same for every strategy, so they cancel when strategies are compared; but if the
+#     fixed fuel correction is wrong for a race, the leftover trend leaks into the tyre
+#     degradation estimates (tyre age and lap number rise together within a stint). A free
+#     per-race trend soaks it up. Fuel and track evolution can't be separated from lap times
+#     alone, so their sum is what's estimated (reported by ``LapModel.lap_trend``).
+#  "team": team x compound offset and degradation per season, shrunk to the field. Applied
+#     to a race through RaceSetup.team (no team = the average car).
+TERMS = ("race_prog", "team")
 
 DIRTY_AIR_S = 1.5   # gap to the car ahead below which a lap counts as (partly) in dirty air
 
@@ -105,7 +119,8 @@ def race_key(circuit, season) -> str:
 
 # --------------------------------------------------------------------------- design
 
-def hier_design(df: pd.DataFrame, columns: dict[str, int] | None = None, coef: np.ndarray | None = None):
+def hier_design(df: pd.DataFrame, columns: dict[str, int] | None = None, coef: np.ndarray | None = None,
+                terms: set | None = None):
     """Sparse design matrix for the hierarchical model.
 
     Returns (matrix, columns, penalty_kinds). With ``columns`` given (prediction),
@@ -163,6 +178,16 @@ def hier_design(df: pd.DataFrame, columns: dict[str, int] | None = None, coef: n
     rc = np.char.add(np.char.add(rk.astype(str), ":"), comp.astype(str))
     add(np.char.add("r:off:", rc), np.ones(n), "r_off")
     add(np.char.add("r:life:", rc), life, "r_deg")
+    # optional terms: at fit time only those in ``terms``; at prediction all, and ``columns``
+    # keeps whichever the model was trained with
+    if terms is None or "race_prog" in terms:
+        add(np.char.add("r:prog:", rk.astype(str)), prog, "r_prog")
+    if (terms is None or "team" in terms) and "Team" in df:
+        team = df["Team"].fillna("UNKNOWN").astype(str).to_numpy()
+        tk = np.char.add(np.char.add(df["Season"].astype(str).to_numpy().astype(str), ":"),
+                         np.char.add(np.char.add(team.astype(str), ":"), comp.astype(str)))
+        add(np.char.add("t:off:", tk), np.ones(n), "t_off")
+        add(np.char.add("t:life:", tk), life, "t_deg")
 
     all_names = np.concatenate(names)
     all_rows = np.concatenate(rows)
@@ -198,6 +223,7 @@ class LapModel:
     kind: str = "hier"                      # "hier" | "xgb"
     use_team: bool = False
     n_backfit: int = 4
+    terms: tuple = ()                       # optional hier terms, see TERMS
     params: dict = field(default_factory=lambda: dict(XGB_PARAMS))
     penalty: dict = field(default_factory=lambda: dict(HIER_PENALTY))
     categories: dict = field(default_factory=dict)
@@ -238,6 +264,8 @@ class LapModel:
             d["CNum"] = key.map(self.compounds)
         if "IntervalAhead" not in d:
             d["IntervalAhead"] = np.nan
+        if "Team" not in d:
+            d["Team"] = "UNKNOWN"
         return d
 
     # ------------------------------------------------------------------ fit
@@ -273,7 +301,7 @@ class LapModel:
         b = df.groupby(GROUP)["LapTimeFC"].transform("median").to_numpy()
 
         if self.kind == "hier":
-            X, self.columns, kinds = hier_design(df)
+            X, self.columns, kinds = hier_design(df, terms=set(self.terms))
             pen = np.array([self.penalty[kinds[n]] for n in sorted(self.columns, key=self.columns.get)])
         else:
             X = self._xgb_frame(df)
@@ -318,6 +346,34 @@ class LapModel:
             lim = max(lim, self.max_tyre_life.get(f"season{season}|{compound}", 0.0))
         return float(lim)
 
+    def team_correction(self, team: str | None, season: int) -> dict:
+        """The team terms as a tyre correction {off: {compound: s}, slope: {compound: s per 10 laps}}
+        (same form as a weekend correction; the web engine adds it to the race grid)."""
+        out = {"off": {}, "slope": {}}
+        if self.kind != "hier" or not team or not self.columns:
+            return out
+        for c in DRY_COMPOUNDS:
+            k = f"{int(season)}:{team}:{c}"
+            for name, dst in ((f"t:off:{k}", "off"), (f"t:life:{k}", "slope")):
+                if name in self.columns:
+                    out[dst][c] = float(self.coef[self.columns[name]])
+        return out
+
+    def lap_trend(self) -> pd.DataFrame:
+        """Per race: the fitted lap trend over the race (s, start→finish) from the progress terms,
+        i.e. what the fixed fuel correction missed plus track evolution."""
+        if self.kind != "hier" or not self.columns:
+            return pd.DataFrame()
+        co = self.coefficients()
+        g = co.get("g:prog", 0.0)
+        rows = []
+        for name, v in co.items():
+            if name.startswith("r:prog:"):
+                race = name[len("r:prog:"):]
+                circ = race.split("|")[0]
+                rows.append({"race": race, "trend_s": g + co.get(f"c:prog:{circ}", 0.0) + v})
+        return pd.DataFrame(rows)
+
     def coefficients(self) -> pd.Series:
         """Named coefficients of the hierarchical model (for inspection)."""
         if self.kind != "hier":
@@ -328,7 +384,7 @@ class LapModel:
     def save(self, model_path: Path, meta_path: Path) -> None:
         model_path.parent.mkdir(parents=True, exist_ok=True)
         meta = {
-            "kind": self.kind, "use_team": self.use_team, "n_backfit": self.n_backfit,
+            "kind": self.kind, "use_team": self.use_team, "n_backfit": self.n_backfit, "terms": list(self.terms),
             "params": self.params, "penalty": self.penalty, "categories": self.categories,
             "max_tyre_life": self.max_tyre_life, "track_temp": self.track_temp,
             "compounds": self.compounds,
@@ -343,7 +399,8 @@ class LapModel:
     def load(cls, model_path: Path, meta_path: Path) -> "LapModel":
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         m = cls(kind=meta["kind"], use_team=meta["use_team"], n_backfit=meta["n_backfit"],
-                params=meta["params"], penalty=meta.get("penalty", dict(HIER_PENALTY)))
+                params=meta["params"], penalty={**HIER_PENALTY, **meta.get("penalty", {})},
+                terms=tuple(meta.get("terms", ())))
         m.categories = meta["categories"]
         m.max_tyre_life = meta["max_tyre_life"]
         m.track_temp = meta["track_temp"]

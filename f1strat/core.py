@@ -70,6 +70,16 @@ def call(op: str, race: dict, grid: bytes, **extra) -> dict:
     return out
 
 
+def merge_corrections(*cs: dict | None) -> dict | None:
+    """Sum tyre corrections {off: {c: s}, slope: {c: s}} (e.g. team terms + a race's own correction)."""
+    out = {"off": {}, "slope": {}}
+    for c in cs:
+        for k in ("off", "slope"):
+            for comp, v in ((c or {}).get(k) or {}).items():
+                out[k][comp] = out[k].get(comp, 0.0) + float(v)
+    return out if (out["off"] or out["slope"]) else None
+
+
 def web_race(meta: dict, *, temp: float, pit_loss: float, inventory: dict | None, sc: dict | None,
              sc_scale: float = 1.0, use_sc: bool = True, max_stops: int = 3, correction: dict | None = None,
              rows: int = 30) -> dict:

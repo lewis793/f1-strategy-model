@@ -20,6 +20,8 @@ pub struct Car {
     pub stints: Vec<(usize, usize, usize)>,
     pub ages: Vec<usize>,
     pub start_gap: f64,
+    /// car-specific tyre correction per compound: (offset s, slope s per 10 laps of life)
+    pub corr: Option<([f64; NC], [f64; NC])>,
 }
 
 #[derive(Clone, Debug)]
@@ -107,9 +109,10 @@ fn tables(car: &Car, grids: &[Option<Rc<Grid>>; NC], n: usize, pit_loss: f64, ev
     for (&(c, s, e), &a) in stints.iter().zip(ages.iter()) {
         let g = grids[c].as_ref().or(grids[1].as_ref()).expect("no grid");
         let lmax = g.cols - 1;
+        let (off, slope) = car.corr.map(|(o, sl)| (o[c], sl[c])).unwrap_or((0.0, 0.0));
         for lap in s..=e.min(n) {
             let life = (a + lap - s + 1).clamp(1, lmax);
-            delta[lap] = g.at(lap, life);
+            delta[lap] = g.at(lap, life) + off + slope * life as f64 / 10.0;
         }
     }
     let mut pit = vec![0.0; n + 1];

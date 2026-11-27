@@ -26,6 +26,12 @@ UNDERCUTS_PATH = ARTIFACTS_DIR / "undercuts.parquet"
 EVENTS_PATH = ARTIFACTS_DIR / "events.parquet"
 
 DRY_COMPOUNDS = ("SOFT", "MEDIUM", "HARD")
+
+# Optional lap-model terms used by default (train / evaluate / web); see f1strat/model.py TERMS.
+# The rolling evaluation (python -m f1strat rolling, 40 races, Nov 2026) found no measurable
+# gain from "race_prog" or "team" (all within noise; base had the best held-out lap error),
+# so the default stays the base model. Both remain available via `train --terms`.
+MODEL_TERMS: tuple = ()
 WET_COMPOUNDS = ("INTERMEDIATE", "WET")
 
 # Fuel. Lap times are corrected to an empty-tank equivalent so the model sees tyre

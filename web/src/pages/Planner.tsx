@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Chart } from "../charts/Chart";
 import { COMPOUND_COLOR, EC, PALETTE, stintChart } from "../charts/ec";
-import { warm, webRace } from "../engine/client";
+import { mergeCorr, warm, webRace } from "../engine/client";
 import { useEngine } from "../engine/useEngine";
 import { prefetch, slug, useJSON } from "../lib/data";
 import { COMPOUNDS, num, pct, rng, signed, title } from "../lib/format";
@@ -37,6 +37,10 @@ export default function Planner({ index }: { index: any }) {
   const [sets, setSets] = useState<Sets | null>(index.typical.front);
   const [useSc, setUseSc] = useState(true);
   const [scale, setScale] = useState(1);
+  const teamCorr: Record<string, any> = index.team_corr?.[String(season)] ?? {};
+  const cars = ["Average car", ...Object.keys(teamCorr).sort()];
+  const [car, setCar] = useState("Average car");
+  const carOk = cars.includes(car) ? car : "Average car";
   useEffect(() => {
     setPit(defPit);
     setTemp(ci.temp);
@@ -50,14 +54,17 @@ export default function Planner({ index }: { index: any }) {
       const d = invs.find((x) => x.number === driver) ?? invs[0];
       setDriver(d.number);
       setSets(d.sets);
+      const t = Object.keys(teamCorr).find((k) => d.team && (d.team === k || d.team.includes(k) || k.includes(d.team)));
+      if (t) setCar(t);
     }
   }, [source, driver, invs, index]);
 
   const isDefault = !!base && Math.abs(pit - defPit) < 1e-9 && Math.abs(temp - ci.temp) < 1e-9 && maxStops === 3 &&
-    useSc && Math.abs(scale - 1) < 1e-9 && sets !== null && sameSets(sets, index.typical.front);
+    useSc && Math.abs(scale - 1) < 1e-9 && sets !== null && sameSets(sets, index.typical.front) && carOk === "Average car";
   const invOk = sets === null || COMPOUNDS.filter((c) => (sets[c] ?? []).length > 0).length >= 2;
   const race = base?.engine && invOk ? webRace(base.engine, { temp, pit_loss: pit, inventory: sets, max_stops: maxStops,
-    sc: index.sc_params[circuit], sc_scale: scale, use_sc: useSc }) : null;
+    sc: index.sc_params[circuit], sc_scale: scale, use_sc: useSc,
+    correction: carOk === "Average car" ? null : mergeCorr(teamCorr[carOk]) }) : null;
   const eng = useEngine<any>("planner", !isDefault && race ? { op: "planner", body: { race }, grid: `grid/${key}.bin` } : null);
   const res = isDefault ? base : eng.data ?? base;
   const busy = !isDefault && eng.busy;
@@ -178,6 +185,9 @@ export default function Planner({ index }: { index: any }) {
         </div>
         <Field label="Track temp (°C)" value={num(temp, 0)}><Slider value={temp} min={15} max={60} step={1} onChange={setTemp} /></Field>
         <Field label="Max stops" value={maxStops}><Slider value={maxStops} min={1} max={3} step={1} onChange={setMaxStops} /></Field>
+        <Field label="Car (tyre behaviour)">
+          <Select value={carOk} options={cars} onChange={setCar} />
+        </Field>
         <h3>Tyre sets</h3>
         <Segmented value={source} options={invs?.length ? [...SOURCES] : SOURCES.slice(1) as any} onChange={setSource}
           format={(s) => ({ "Driver (weekend)": "Driver", "Typical front-runner": "Front", "Typical midfield": "Midfield", "Unlimited new": "New" }[s])} />
@@ -345,10 +355,13 @@ function RaceSim(p: {
         while (j < w.length - 1 && u > w[j]) u -= w[j++];
         st = top[j];
       }
-      return { name: d, pace: pace[d], stints: st.stints, ages: st.ages, start_gap: ov.start_gaps[Math.min(k, ov.start_gaps.length - 1)] };
+      const team = field.drivers.find((x: any) => x.driver === d)?.team;
+      return { name: d, pace: pace[d], stints: st.stints, ages: st.ages, start_gap: ov.start_gaps[Math.min(k, ov.start_gaps.length - 1)],
+        correction: mergeCorr(p.index.team_corr?.[String(p.season)]?.[team]) };
     });
     const labels = [...new Set(p.candidates)].filter((l) => strategies.some((s: any) => s.label === l)).slice(0, 8);
     const plans = labels.map((l) => strategies.find((s: any) => s.label === l)).map((s: any) => ({ label: s.label, stints: s.stints, ages: s.ages, gap: s.gap }));
+    // average-car grid: every car (incl. yours) adds its own team correction
     const race = webRace(p.base.engine, { temp: p.temp, pit_loss: p.pit, inventory: p.sets, max_stops: p.maxStops,
       sc: p.index.sc_params[p.circuit], sc_scale: p.scale, use_sc: p.useSc });
     const logit = ov.intercept + (ov.circuit[p.circuit] ?? 0) + (ov.season[String(p.season)] ?? 0);

@@ -200,8 +200,33 @@ works 35% of the time, 3+ laps later ~65–80%.
 
 ## How good is it
 
-`python -m f1strat evaluate`: trained on the 75 races before the test window, tested on
-the 16 most recent (2026 Monaco → Kuala Lumpur).
+**Rolling-origin evaluation** (`python -m f1strat rolling`, ~15 min): before every dry race
+since 2025 (40 races, 692 drivers), the model, SC model and overtaking model are retrained
+on earlier races only, then every finisher gets a pick for their own tyre sets.
+
+| model | lap error | time lost, median | sim Δ places | loses ≥ ½ place | followed the model: places gained (90% interval) |
+|---|---|---|---|---|---|
+| **base (default)** | **0.521 s** | **0.56 s** | −0.49 | 15% | **+0.60** (+0.22 … +0.99) |
+| + per-race lap trend | 0.523 s | 1.47 s | −0.38 | 18% | +0.51 (+0.11 … +0.92) |
+| + team tyre wear | 0.522 s | 0.93 s | −0.54 | 14% | +0.62 (+0.27 … +0.97) |
+| + both | 0.524 s | 1.23 s | −0.48 | 16% | +0.63 (+0.26 … +1.01) |
+
+The last column is the check that can't flatter the model: drivers whose real compound
+sequence matched the model's pick gained **0.6 places more** (lap 1 → finish, vs drivers
+who started in the same place) than those who didn't, and the interval excludes zero. It
+is observational (teams choose strategies for reasons the model doesn't see), but it is
+real-world evidence that the picks are good. Matching only the *start* compound shows no
+such effect (−0.03, interval −0.40 … +0.33), so it's the whole plan that matters.
+
+Neither new term helped beyond noise. The per-race lap trend (estimating fuel burn and
+track evolution from the data) makes sense physically, but it competes with tyre age
+for the same signal within a stint and made degradation estimates noisier. The team term
+slightly helped the simulation and hurt time lost. Both stay available
+(`python -m f1strat train --terms team`), and the base model stays the default. See
+[ROADMAP.md](ROADMAP.md) for what's next.
+
+**Single split** (`python -m f1strat evaluate`): trained on the 75 races before the test
+window, tested on the 16 most recent (2026 Monaco → Kuala Lumpur).
 
 **Tyre-set reconstruction**: 95% of the 1,015 race stints are explained by a set in the
 reconstructed inventory (right compound, age ±1 lap).

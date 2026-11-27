@@ -1,0 +1,79 @@
+{
+  "hash": "641416a1",
+  "configHash": "d87e6686",
+  "lockfileHash": "6d8443ec",
+  "browserHash": "628241f9",
+  "optimized": {
+    "react/jsx-dev-runtime": {
+      "src": "../../node_modules/react/jsx-dev-runtime.js",
+      "file": "react_jsx-dev-runtime.js",
+      "fileHash": "12bc0336",
+      "needsInterop": true
+    },
+    "react": {
+      "src": "../../node_modules/react/index.js",
+      "file": "react.js",
+      "fileHash": "b24e351a",
+      "needsInterop": true
+    },
+    "react-dom/client": {
+      "src": "../../node_modules/react-dom/client.js",
+      "file": "react-dom_client.js",
+      "fileHash": "3ca26117",
+      "needsInterop": true
+    },
+    "echarts/core": {
+      "src": "../../node_modules/echarts/core.js",
+      "file": "echarts_core.js",
+      "fileHash": "bc859522",
+      "needsInterop": false
+    },
+    "echarts/charts": {
+      "src": "../../node_modules/echarts/charts.js",
+      "file": "echarts_charts.js",
+      "fileHash": "42b2ffd7",
+      "needsInterop": false
+    },
+    "echarts/components": {
+      "src": "../../node_modules/echarts/components.js",
+      "file": "echarts_components.js",
+      "fileHash": "45778fd2",
+      "needsInterop": false
+    },
+    "echarts/renderers": {
+      "src": "../../node_modules/echarts/renderers.js",
+      "file": "echarts_renderers.js",
+      "fileHash": "7bfdc64b",
+      "needsInterop": false
+    },
+    "react-dom": {
+      "src": "../../node_modules/react-dom/index.js",
+      "file": "react-dom.js",
+      "fileHash": "5e6f8e6e",
+      "needsInterop": true
+    }
+  },
+  "chunks": {
+    "chunk-GAAUQDV7": {
+      "file": "chunk-GAAUQDV7.js"
+    },
+    "chunk-L75VGOG7": {
+      "file": "chunk-L75VGOG7.js"
+    },
+    "chunk-M3ALFJFI": {
+      "file": "chunk-M3ALFJFI.js"
+    },
+    "chunk-5LPJGXYR": {
+      "file": "chunk-5LPJGXYR.js"
+    },
+    "chunk-ZMF4ZWXA": {
+      "file": "chunk-ZMF4ZWXA.js"
+    },
+    "chunk-3SOFIYQK": {
+      "file": "chunk-3SOFIYQK.js"
+    },
+    "chunk-HKJ2B2AA": {
+      "file": "chunk-HKJ2B2AA.js"
+    }
+  }
+}

@@ -96,6 +96,10 @@ def build_web_data(out: Path = WEB_DATA, verbose: bool = True, only: set[str] | 
              "pit_factor": sc.pit_factor, "compounds": model.compounds,
              "n_races": int(laps["SessionKey"].nunique()),
              "sc_params": {c: core.sc_params(sc, c) for c in circuits},
+             "team_corr": {str(s): {t: model.team_correction(t, s)
+                                    for t in sorted(laps.loc[laps["Season"] == s, "Team"].dropna().unique())
+                                    if any(model.team_correction(t, s).values())}
+                           for s in seasons},
              "overtake": {"intercept": overtake.intercept, "b_adv": overtake.b_adv, "b_gap": overtake.b_gap,
                           "lap_noise": overtake.lap_noise, "circuit": overtake.circuit, "season": overtake.season,
                           "start_gaps": overtake.start_gaps(25)}}
@@ -187,6 +191,9 @@ def build_web_data(out: Path = WEB_DATA, verbose: bool = True, only: set[str] | 
                 ev_out[k] = {"columns": [str(c) for c in d.columns], "rows": d.astype(object).where(d.notna(), None).values.tolist()}
             else:
                 ev_out[k] = v
+        roll = config.EVAL_DIR / "rolling" / "summary.parquet"
+        if roll.exists():
+            ev_out["rolling"] = _records(pd.read_parquet(roll))
         _dump(out / "eval.json", ev_out)
         log("eval.json")
     if do("insights"):
@@ -249,7 +256,7 @@ def replay_engine(race: pd.DataFrame, model, sc, overtake, ev_list: list, pit_lo
             "correction": {"off": corr.off, "slope": corr.slope},
             "windows": [[a, b, sc.pit_factor.get(k, 0.5)] for a, b, k in ev_list], "events": ev_list,
             "field": [{"name": c.name, "pace": c.pace, "stints": [list(x) for x in c.stints], "ages": c.ages,
-                       "start_gap": c.start_gap, "team": c.team} for c in cars]}
+                       "start_gap": c.start_gap, "team": c.team, "correction": c.corr} for c in cars]}
 
 
 def engine_replay(eng: dict, index: dict, out: Path, driver: str, sets: dict, runs: int = 150) -> dict:
@@ -258,9 +265,12 @@ def engine_replay(eng: dict, index: dict, out: Path, driver: str, sets: dict, ru
     meta = json.loads((out / "planner" / f'{eng["grid"]}.json').read_text(encoding="utf-8"))["engine"]
     grid = (out / "grid" / f'{eng["grid"]}.bin').read_bytes()
     scp = index["sc_params"][circuit]
-    race = core.web_race(meta, temp=eng["temp"], pit_loss=eng["pit_loss"], inventory=sets, sc=scp)
+    car = next((c for c in eng["field"] if c["name"] == driver), None)
+    team_corr = (car or {}).get("correction")
+    race = core.web_race(meta, temp=eng["temp"], pit_loss=eng["pit_loss"], inventory=sets, sc=scp,
+                         correction=core.merge_corrections(team_corr))
     oracle = core.web_race(meta, temp=eng["temp"], pit_loss=eng["pit_loss"], inventory=sets, sc=scp,
-                           correction=eng["correction"])
+                           correction=core.merge_corrections(team_corr, eng["correction"]))
     res = core.call("replay", race, grid, oracle=oracle, windows=eng["windows"])
     names = [c["name"] for c in eng["field"]]
     if driver in names and len(names) >= 8 and res.get("best"):
@@ -271,10 +281,13 @@ def engine_replay(eng: dict, index: dict, out: Path, driver: str, sets: dict, ru
         actual = {"label": "actual", "stints": eng["field"][idx]["stints"], "ages": eng["field"][idx]["ages"]}
         plans = [actual, {**res["replanned"], "label": "model pick (re-planned at SC)"},
                  {**res["best"], "label": "best with hindsight (time)"}]
-        sim = {"race": {**oracle, "use_sc": False}, "cars": eng["field"], "focus": idx, "plans": plans,
+        # grid = race correction only; each car in the field carries its own team correction
+        sim_race = core.web_race(meta, temp=eng["temp"], pit_loss=eng["pit_loss"], inventory=sets, sc=scp,
+                                 correction=eng["correction"])
+        sim = {"race": {**sim_race, "use_sc": False}, "cars": eng["field"], "focus": idx, "plans": plans,
                "overtake": {"logit": logit, "b_adv": ov["b_adv"], "b_gap": ov["b_gap"], "lap_noise": ov["lap_noise"]},
                "events": eng["events"], "runs": runs, "seed": 7}
-        res["sim"] = core.call("simulate", oracle, grid, sim=sim)
+        res["sim"] = core.call("simulate", sim_race, grid, sim=sim)
     res["driver"] = driver
     return res
 

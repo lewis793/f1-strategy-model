@@ -83,3 +83,11 @@ export function webRace(
     rows: o.rows ?? 30,
   };
 }
+
+/** Sum tyre corrections {off: {compound: s}, slope: {compound: s per 10 laps}} (team + race, ...). */
+export function mergeCorr(...cs: any[]): any | null {
+  const out: any = { off: {}, slope: {} };
+  for (const c of cs) for (const k of ["off", "slope"]) for (const [comp, v] of Object.entries<number>(c?.[k] ?? {}))
+    out[k][comp] = (out[k][comp] ?? 0) + v;
+  return Object.keys(out.off).length || Object.keys(out.slope).length ? out : null;
+}

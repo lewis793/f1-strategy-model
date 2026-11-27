@@ -52,6 +52,7 @@ def fetch_extra(seasons, verbose: bool = True) -> None:
             print(f"[sprint {i}/{len(sprints)}] {s['year']} {s['circuit_short_name']}", flush=True)
     for i, r in enumerate(races, 1):
         gaps(r["session_key"])
+        openf1.cached_get("session_result", {"session_key": r["session_key"]}, f"result_{r['session_key']}")
         for ps in practice_sessions(r):
             openf1.session_data(ps["session_key"], PRACTICE_ENDPOINTS)
         driver_inventories(r)

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Chart } from "../charts/Chart";
 import { COMPOUND_COLOR, EC, EVENT_COLOR, PALETTE, stintChart, StintRow } from "../charts/ec";
-import { webRace } from "../engine/client";
+import { mergeCorr, webRace } from "../engine/client";
 import { useEngine } from "../engine/useEngine";
 import { prefetch, useJSON } from "../lib/data";
 import { bounds, COMPOUNDS, median, num, signed, title } from "../lib/format";
@@ -117,9 +117,10 @@ function ReplayBody({ R, index }: { R: any; index: any }) {
   const sets = R.inventories.find((x: any) => x.number === whoD?.number)?.sets ?? index.typical.front;
   const replayReq = !pre && eng && planner?.engine ? (() => {
     const sc = index.sc_params[R.circuit];
+    const teamCorr = eng.field.find((c: any) => c.name === whoD?.driver)?.correction;
     const base = { temp: eng.temp, pit_loss: eng.pit_loss, inventory: sets, sc };
-    return { op: "replay", grid: `grid/${eng.grid}.bin`, body: { race: webRace(planner.engine, base),
-      oracle: webRace(planner.engine, { ...base, correction: eng.correction }), windows: eng.windows } };
+    return { op: "replay", grid: `grid/${eng.grid}.bin`, body: { race: webRace(planner.engine, { ...base, correction: mergeCorr(teamCorr) }),
+      oracle: webRace(planner.engine, { ...base, correction: mergeCorr(teamCorr, eng.correction) }), windows: eng.windows } };
   })() : null;
   const live = useEngine<any>("replay", replayReq);
   const picks = pre ?? live.data;
@@ -128,7 +129,9 @@ function ReplayBody({ R, index }: { R: any; index: any }) {
   const simReq = simOn && !pre?.sim && picks?.best && eng && planner?.engine && fieldNames.includes(whoD.driver) ? (() => {
     const ov = index.overtake;
     const idx = fieldNames.indexOf(whoD.driver);
-    const oracle = webRace(planner.engine, { temp: eng.temp, pit_loss: eng.pit_loss, inventory: sets, sc: index.sc_params[R.circuit], correction: eng.correction });
+    // the grid carries the race's own correction; each car adds its team correction itself
+    const oracle = webRace(planner.engine, { temp: eng.temp, pit_loss: eng.pit_loss, inventory: sets, sc: index.sc_params[R.circuit],
+      correction: eng.correction });
     return { op: "simulate", grid: `grid/${eng.grid}.bin`, body: { sim: {
       race: { ...oracle, use_sc: false }, cars: eng.field, focus: idx, runs: 150, seed: 7, events: eng.events,
       plans: [{ label: "actual", stints: eng.field[idx].stints, ages: eng.field[idx].ages },

@@ -29,6 +29,7 @@ function Body({ E }: { E: any }) {
   const sck = records(E.sim_check);
   const sim = records(E.sim).filter((r: any) => r.chooser !== "actual");
   const ccd = records(E.cost_check);
+  const rolling = records(E.rolling);
   const choosers = Object.keys(rg[0] ?? {}).filter((k) => k.endsWith("|regret")).map((k) => k.split("|")[0]);
 
   const [view, setView] = useState("Per race");
@@ -92,6 +93,29 @@ function Body({ E }: { E: any }) {
   return (
     <>
       <h1>Held-out evaluation</h1>
+      {rolling.length > 0 && (
+        <>
+          <h2 style={{ marginTop: 6 }}>Rolling-origin evaluation <span className="note">(retrained before every race · {rolling[0].races} races since 2025 · {rolling[0].drivers} drivers)</span></h2>
+          <div className="note">Each race is predicted by a model that has only seen earlier races. <b>Followed the model</b> is the
+            model-independent check: places gained (lap 1 → finish, compared with drivers starting in the same place) by drivers whose
+            real compound sequence matched the model's pick, minus those who didn't, with a 90% interval from resampling races.
+            It uses only real results, so it can't flatter the model; it is observational. Model variants: <code>base</code> is the
+            default; <code>race_prog</code> adds a per-race lap trend (fuel + track evolution), <code>team</code> adds team-specific tyre
+            wear. Neither improved things beyond noise.</div>
+          <Table rows={rolling} rowKey={(r: any) => r.variant} cols={[
+            { key: "variant", label: "model" },
+            { key: "lap_MAE", label: "lap error (s)", num: true, fmt: (v) => num(v, 3) },
+            { key: "regret_median", label: "time lost, median (s)", num: true, fmt: (v) => num(v, 2) },
+            { key: "within_5s", label: "≤5 s", num: true, fmt: (v) => pct(v) },
+            { key: "sim_d_pos_mean", label: "sim Δ places", num: true, fmt: (v) => signed(v, 2) },
+            { key: "sim_lose_half", label: "loses ≥½ place", num: true, fmt: (v) => pct(v) },
+            { key: "followed_seq_gain", label: "followed the model (places)", num: true,
+              fmt: (v, r: any) => `${signed(v, 2)}  [${signed(r.followed_seq_lo, 2)}, ${signed(r.followed_seq_hi, 2)}]` },
+            { key: "match_seq", label: "drivers who matched", num: true, fmt: (v) => pct(v) },
+          ]} />
+          <h2>Single split (last 16 races)</h2>
+        </>
+      )}
       <h4>Time lost vs the best strategy with hindsight <span className="note">(realised safety cars, the race's own tyre behaviour, winner's tyre sets, re-planning at the first neutralisation)</span></h4>
       <Table rows={rs} rowKey={(r: any) => r.index} cols={[
         { key: "index", label: "chooser" }, { key: "mean", label: "mean (s)", num: true, fmt: (v) => num(v) },
