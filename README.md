@@ -4,6 +4,9 @@ Predicts tyre behaviour (compound pace and degradation) from historical race lap
 knows each driver's remaining tyre sets and each circuit's safety-car risk, and ranks
 pit strategies by expected race time. Comes with a technical web interface.
 
+**Live site: https://lewis793.github.io/f1-strategy-model/** (static build of `web/`, deployed from the
+`gh-pages` branch; see [Architecture](#architecture)).
+
 `f1 strategy model.ipynb` is the original version (Ergast + OpenF1, XGBoost on lap
 deltas), kept for reference; see [What changed](#what-changed-from-the-notebook).
 
