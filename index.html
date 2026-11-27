@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
   <title>F1 Strategy</title>
+  <link rel="icon" href="data:," />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.12.2/build/stlite.css" />
   <style>
     html, body { background: #0E1014; color: #E6E8EB; margin: 0; }
@@ -16,7 +17,7 @@
   <script type="module">
     import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.12.2/build/stlite.js";
     mount({
-      requirements: ["plotly", "scipy"],
+      requirements: ["plotly"],
       entrypoint: "app.py",
       archives: [{ url: "./app.zip", format: "zip" }],
       env: { F1STRAT_OFFLINE: "1" },
