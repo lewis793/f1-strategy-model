@@ -36,7 +36,9 @@ def sc_params(sc, circuit: str) -> dict:
     st = sc.start.get(circuit, sc.global_start)
     return {"hazard": [float(hz.get(k, 0.0)) for k in KINDS], "start": [float(st.get(k, 0.0)) for k in KINDS],
             "duration": [int(sc.duration.get(k, 3)) for k in KINDS],
-            "pit_factor": [float(sc.pit_factor.get(k, 0.5)) for k in KINDS]}
+            "pit_factor": [float(sc.pit_factor.get(k, 0.5)) for k in KINDS],
+            "phase_edges": [float(x) for x in getattr(sc, "phase_edges", [])],
+            "phase_mult": [float(x) for x in getattr(sc, "phase", [])]}
 
 
 def race_input(opt: Optimiser, sc=None, sc_scale: float = 1.0, use_sc: bool = True,

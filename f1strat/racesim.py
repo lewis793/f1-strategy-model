@@ -103,7 +103,8 @@ def _tables(car: Car, tg: TyreGrid, N: int, pit_loss: float, events, pit_factor:
     """Per-lap tyre delta, pit cost and in-lap flag for one car under one event list."""
     stints, ages = car.stints, car.ages or [0] * len(car.stints)
     if events and reacts:
-        stints, ages = react(stints, ages, min(e[0] for e in events))
+        for k0 in sorted(e[0] for e in events):          # a due stop moves to each neutralisation
+            stints, ages = react(stints, ages, k0)
     delta = np.zeros(N + 1)
     off = (car.corr or {}).get("off", {})
     slope = (car.corr or {}).get("slope", {})
@@ -125,27 +126,31 @@ def _tables(car: Car, tg: TyreGrid, N: int, pit_loss: float, events, pit_factor:
     return delta, pit, inlap
 
 
+MAX_EVENTS = 3      # neutralisations sampled per simulated race
+
+
 def sample_events(sc_model, circuit: str, N: int, runs: int, rng, scale: float = 1.0,
                   first_lap: int = 1) -> list[tuple]:
-    """First neutralisation per run: () or ((start, end, kind),)."""
+    """Neutralisations per run: ((start, end, kind), ...), possibly empty. Walks the race lap
+    by lap with the SC model's hazard; after an event ends, another can start (half of the
+    races with one neutralisation have more, about what independent events predict)."""
     hz = sc_model.lap_hazard(circuit, N, scale)
-    tot = sum(hz[k] for k in KINDS)
-    tot[:first_lap + 1] = 0.0
-    surv = np.cumprod(np.r_[1.0, 1 - tot[1:]])
-    probs = [hz[k][1:] * surv[:-1] for k in KINDS]
-    for p in probs:
-        p[:first_lap] = 0.0
-    flat = np.concatenate(probs)
-    p_none = max(0.0, 1.0 - flat.sum())
-    choice = rng.choice(len(flat) + 1, size=runs, p=np.r_[flat, p_none] / (flat.sum() + p_none))
+    H = np.stack([hz[k] for k in KINDS])                      # (kinds, N+1)
+    cum = np.cumsum(H, axis=0)
+    dur = [int(sc_model.duration.get(k, 3)) for k in KINDS]
     out = []
-    for ch in choice:
-        if ch == len(flat):
-            out.append(())
-            continue
-        kind, lap = KINDS[ch // N], ch % N + 1
-        dur = int(sc_model.duration.get(kind, 3))
-        out.append(((lap, min(N, lap + dur), kind),))
+    for _ in range(runs):
+        u = rng.random(N + 1)
+        evs, j = [], first_lap + 1
+        while j <= N and len(evs) < MAX_EVENTS:
+            k = int(np.searchsorted(cum[:, j], u[j], side="right"))
+            if k < len(KINDS):
+                end = min(N, j + dur[k])
+                evs.append((j, end, KINDS[k]))
+                j = end + 1
+            else:
+                j += 1
+        out.append(tuple(evs))
     return out
 
 

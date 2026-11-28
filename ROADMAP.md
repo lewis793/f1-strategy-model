@@ -13,7 +13,7 @@ judged with the rolling evaluation (`python -m f1strat rolling`), not the single
 - **Per-race lap trend** (fuel burn + track evolution from the data) and **team-specific tyre
   wear**: implemented (`LapModel(terms=...)`, per-car corrections in the engine, team
   selector on the site), evaluated, and *not* made default: no gain beyond noise. Kept as
-  options for later work, e.g. with a different penalty or combined with #2 below.
+  options for later work, e.g. with a different penalty or combined with #1 below.
 - **Why fuel and team-wear terms don't help (2026-11-27)**, from per-stint wear slopes in
   the 40 held-out races (`rolling.stint_slopes`, `run(fast=True)`):
   - *Team wear isn't predictable.* A team's wear deviation in one race correlates 0.02
@@ -29,7 +29,7 @@ judged with the rolling evaluation (`python -m f1strat rolling`), not the single
   - *Where the error actually is:* of the stint-slope variance, ~30% is race × compound
     (that weekend's tyre behaviour, unknown before the race), ~17% is measurement noise,
     and the rest is stint-to-stint and doesn't repeat. So the next gains in tyre modelling
-    come from **information about this weekend** (practice, done below; #5 live updating),
+    come from **information about this weekend** (practice, done below; #4 live updating),
     not more structure in the historical model. Lesson for scoring: compare variants
     against a common oracle (`evaluate` with another variant's oracle), not each
     variant's own.
@@ -61,30 +61,32 @@ judged with the rolling evaluation (`python -m f1strat rolling`), not the single
   Pre-race it doesn't beat the time pick: its predicted gains (+0.4 places) don't predict
   real ones (correlation −0.1); mostly it undercuts rivals by 2–4 laps, which only works
   against rivals whose stops it knows. With full information it does gain places, and its
-  predictions become informative (correlation +0.4). So it's a **live-race tool** (#5):
+  predictions become informative (correlation +0.4). So it's a **live-race tool** (#4):
   re-choose by position once rivals' stops, pace and this race's tyre wear are observed.
   Not used in the planner's recommendation; the planner's race simulation already lets you
   compare plans by position for a field you set up.
+- **Safety-car risk through the race (2026-11-27)**: the hazard after lap 1 now has a
+  race-phase shape (`safety.phase_shape`): 2.8× in the first 5% of the race, 0.92×
+  after. Held-out 2025–26 races: log-likelihood +0.09 per race (+0.01 … +0.16); a 7-bin
+  shape looked better in-sample but was noise on held-out races. The race simulation now
+  samples several neutralisations per race (P(≥2) 24% vs 29% real) and cars react to each.
+  Strategy picks barely change (0.7% of sequences; −0.07 s time lost, not significant):
+  nobody pits on laps 2–4. Not done: second events in the optimiser's expected time.
+  Raising the hazard ×1.4 (a stand-in for the extra late-race exposure) changed 22% of
+  picks and made them worse (+0.26 s; worse in 13% of cases, better in 2%), so it's
+  unlikely to help. Real races cluster more than independent events predict, but that
+  comes from a few chaotic, mostly wet races, which the dry model doesn't cover (#3).
 
 ## Next
 
-### 1. Safety-car risk that varies through the race
-**Why:** the hazard is constant after lap 1, only the first neutralisation is modelled,
-and durations are fixed medians. Real risk clusters at the start, after pit windows
-(cold tyres) and late in the race; races with one SC often get a second.
-**Approach:** piecewise hazard by race phase (shrunk per circuit), duration distributions
-per kind, a second-event scenario in the engine's re-planning.
-**Done when:** the predicted distribution of first-event laps and counts matches held-out
-races (calibration plot), and time lost doesn't get worse.
-
-### 2. Uncertainty on every number
+### 1. Uncertainty on every number
 **Why:** "+0.6 s" and "P(best) 77%" look precise but the tyre model itself is uncertain.
 **Approach:** refit on bootstrap resamples of races (each fit is ~3 s), re-run the
 engine per resample, report intervals on expected Δ and P(best) in the planner.
 **Done when:** intervals cover the hindsight-best outcome at the nominal rate in rolling
 evaluation.
 
-### 3. Out-lap / cold-tyre penalty
+### 2. Out-lap / cold-tyre penalty
 **Why:** the undercut data shows an out-lap effect the lap model ignores; it shifts the
 value of stopping a lap earlier.
 **Approach:** add an out-lap term per compound (pit-out laps are currently excluded from
@@ -92,14 +94,14 @@ training) and pass it to the engine as an extra cost on the first lap of each st
 **Done when:** predicted undercut gains match the measured ones (median ~2 s, success by
 laps stayed out).
 
-### 4. Wet and mixed races
+### 3. Wet and mixed races
 **Why:** wet laps are excluded; mixed races are where strategy matters most.
 **Approach:** a crossover model (inters vs slicks lap-time difference vs track wetness,
 from rainfall and lap-time data) and slick-to-inter decision rules in the engine.
 **Done when:** the crossover lap is predicted within a couple of laps on held-out mixed
 races.
 
-### 5. Live races
+### 4. Live races
 **Why:** the engine is fast enough to re-plan every lap.
 **Approach:** a small Python service ingests live timing (needs a paid OpenF1 key or F1's
 own feed during sessions), updates each car's degradation from its own laps so far
@@ -112,7 +114,7 @@ position chooser needs to beat the time pick (see Done).
 neutralisation, and the in-race position chooser gains places over the time pick in
 `chooser_eval` with information limited to laps already run.
 
-### 6. Product
+### 5. Product
 - Planner: compare two cars/teams side by side; export a plan as a one-page brief.
 - Replay: scrub through a race lap by lap with the plan updating as the race unfolds.
 - Site build in CI: needs the data (~50 MB) somewhere CI can reach (release asset or

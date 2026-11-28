@@ -162,8 +162,12 @@ including those laps, and only allows sequences the sets exist for.
 
 **Safety-car risk** (`safety.py`): SC/VSC/red-flag events parsed from race control
 (start/end lap). Per circuit: lap-1 incident probability plus a per-lap hazard, both
-shrunk towards the all-circuit average (~2.5 races of prior weight). Duration = median
-(SC 4 laps, VSC 2). Pit cost under neutralisation is measured from stops made under it
+shrunk towards the all-circuit average (~2.5 races of prior weight). The hazard is
+**2.8× higher in the first 5% of the race after lap 1** (laps 2–4: start incidents, a
+bunched field, cold tyres) than afterwards, a shape shared by all circuits. On held-out
+2025–26 races this fits the observed neutralisations better (log-likelihood +0.09 per
+race, interval +0.01 … +0.16); finer phases (pit windows, late race) were noise. Duration
+= median (SC 4 laps, VSC 2). Pit cost under neutralisation is measured from stops made under it
 vs cars that stayed out on the same laps: **58% of a green stop under SC, 79% under VSC**,
 free under a red flag.
 
@@ -188,8 +192,9 @@ hardest (4% at 0.5 s/lap and 0.6 s), Abu Dhabi and Barcelona easiest (~27%).
 hundred Monte Carlo runs. Lap time = car pace + tyre delta + noise (0.43 s, the model's
 residual) + pit loss. A car catching the one ahead passes with the overtaking model's
 probability or is held up 0.3 s behind it, plus the dirty-air loss. Under SC/red flag the
-field bunches up and stops are cheap; without a given safety car each run samples one
-from the SC model and cars pit if their stop was due within 10 laps. Check against the
+field bunches up and stops are cheap; without given safety cars each run samples them
+lap by lap from the SC model, so a race can have several (up to 3; simulated P(≥2) 24%
+vs 29% in real races), and at each one cars pit if their stop was due within 10 laps. Check against the
 real races (real strategies, pace on the day, gaps after lap 1, real safety cars): rank
 correlation with the real result 0.92, ~1.7 places mean error, ~33 passes per race
 (real: ~25). The simulation runs in the Rust engine (Python keeps a reference version).
@@ -208,11 +213,11 @@ laps); scoring each against an oracle built from itself flatters whatever it bel
 
 | model | lap error | time lost, median | ≤ 5 s | sim Δ places | followed the model: places gained (90% interval) |
 |---|---|---|---|---|---|
-| base (default) | 0.521 s | 0.56 s | 77% | −0.49 | **+0.60** (+0.22 … +0.99) |
-| **+ practice wear calibration** | **0.515 s** | **0.26 s** | **81%** | **−0.52** | +0.59 (+0.18 … +1.00) |
-| + team tyre wear | 0.522 s | 0.97 s | 75% | −0.50 | +0.62 (+0.27 … +0.97) |
+| base (default) | 0.521 s | 0.56 s | 78% | −0.49 | **+0.60** (+0.22 … +0.99) |
+| **+ practice wear calibration** | **0.515 s** | **0.26 s** | **81%** | **−0.51** | +0.59 (+0.18 … +1.00) |
+| + team tyre wear | 0.522 s | 1.07 s | 75% | −0.49 | +0.62 (+0.27 … +0.97) |
 | + per-race lap trend | 0.523 s | 1.07 s | 71% | −0.47 | +0.51 (+0.11 … +0.92) |
-| + fuel × wear | 0.519 s | 1.75 s | 70% | −0.43 | +0.58 (+0.19 … +0.99) |
+| + fuel × wear | 0.519 s | 1.75 s | 70% | −0.42 | +0.58 (+0.19 … +0.99) |
 
 The last column is the check that can't flatter the model: drivers whose real compound
 sequence matched the model's pick gained **0.6 places more** (lap 1 → finish, vs drivers

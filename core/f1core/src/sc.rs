@@ -14,6 +14,12 @@ pub struct ScParams {
     pub start: [f64; 3],
     pub duration: [usize; 3],
     pub pit_factor: [f64; 3],
+    /// race-phase shape of the hazard after lap 1: upper edges of progress (lap-1)/n and a
+    /// multiplier per bin (empty = constant hazard)
+    #[serde(default)]
+    pub phase_edges: Vec<f64>,
+    #[serde(default)]
+    pub phase_mult: Vec<f64>,
 }
 
 impl ScParams {
@@ -26,11 +32,22 @@ impl ScParams {
                 h[1] = self.start[k];
             }
             for j in 2..=n {
-                h[j] = self.hazard[k];
+                h[j] = self.hazard[k] * self.phase_at(j, n);
             }
             out[k] = h.iter().map(|x| (x * scale).clamp(0.0, 0.5)).collect();
         }
         out
+    }
+
+    /// Multiplier of the hazard on lap j (same binning as Python's `phase_index`).
+    pub fn phase_at(&self, j: usize, n: usize) -> f64 {
+        let m = self.phase_mult.len().min(self.phase_edges.len());
+        if m == 0 {
+            return 1.0;
+        }
+        let p = (j as f64 - 1.0) / n as f64;
+        let i = self.phase_edges[..m].iter().position(|&e| p < e).unwrap_or(m - 1);
+        self.phase_mult[i]
     }
 
     /// P(first event of each kind starts on lap j), j = 1..=n.

@@ -99,11 +99,14 @@ struct Tables {
 
 fn tables(car: &Car, grids: &[Option<Rc<Grid>>; NC], n: usize, pit_loss: f64, events: &[Event], pit_factor: &[f64; 3],
           reacts: bool) -> Tables {
-    let stints = if !events.is_empty() && reacts {
-        react(&car.stints, events.iter().map(|e| e.0).min().unwrap())
-    } else {
-        car.stints.clone()
-    };
+    let mut stints = car.stints.clone();
+    if reacts {
+        let mut starts: Vec<usize> = events.iter().map(|e| e.0).collect();
+        starts.sort_unstable();
+        for k0 in starts {
+            stints = react(&stints, k0); // a due stop moves to each neutralisation
+        }
+    }
     let ages = if car.ages.is_empty() { vec![0; stints.len()] } else { car.ages.clone() };
     let mut delta = vec![0.0; n + 1];
     for (&(c, s, e), &a) in stints.iter().zip(ages.iter()) {
@@ -138,44 +141,38 @@ fn tables(car: &Car, grids: &[Option<Rc<Grid>>; NC], n: usize, pit_loss: f64, ev
     Tables { delta, pit, inlap }
 }
 
-/// One sampled first event per run (or none).
+pub const MAX_EVENTS: usize = 3;
+
+/// Neutralisations per run: walks the race lap by lap with the hazard; after an event
+/// ends another can start (at most MAX_EVENTS). Events start from lap 2 (the simulation
+/// starts after lap 1).
 pub fn sample_events(sc: &ScParams, n: usize, runs: usize, rng: &mut Rng, scale: f64) -> Vec<Vec<Event>> {
     let hz = sc.lap_hazard(n, scale);
-    let mut tot = vec![0.0; n + 1];
-    for j in 2..=n {
-        tot[j] = hz[0][j] + hz[1][j] + hz[2][j];
-    }
-    let mut surv = vec![1.0; n + 1];
-    for j in 1..=n {
-        surv[j] = surv[j - 1] * (1.0 - tot[j]);
-    }
-    let mut flat = Vec::with_capacity(3 * n + 1);
-    for k in 0..3 {
-        for j in 1..=n {
-            flat.push(if j == 1 { 0.0 } else { hz[k][j] * surv[j - 1] });
-        }
-    }
-    let s: f64 = flat.iter().sum();
-    flat.push((1.0 - s).max(0.0));
-    let total: f64 = flat.iter().sum();
     (0..runs)
         .map(|_| {
-            let mut u = rng.uniform() * total;
-            let mut ch = flat.len() - 1;
-            for (i, p) in flat.iter().enumerate() {
-                if u < *p {
-                    ch = i;
-                    break;
+            let u: Vec<f64> = (0..=n).map(|_| rng.uniform()).collect();
+            let mut evs = vec![];
+            let mut j = 2;
+            while j <= n && evs.len() < MAX_EVENTS {
+                let mut acc = 0.0;
+                let mut kind = None;
+                for k in 0..3 {
+                    acc += hz[k][j];
+                    if u[j] < acc {
+                        kind = Some(k);
+                        break;
+                    }
                 }
-                u -= p;
+                match kind {
+                    Some(k) => {
+                        let end = (j + sc.duration[k]).min(n);
+                        evs.push((j, end, k + 1));
+                        j = end + 1;
+                    }
+                    None => j += 1,
+                }
             }
-            if ch == flat.len() - 1 {
-                vec![]
-            } else {
-                let kind = ch / n;
-                let lap = ch % n + 1;
-                vec![(lap, (lap + sc.duration[kind]).min(n), kind + 1)]
-            }
+            evs
         })
         .collect()
 }

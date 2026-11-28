@@ -6,8 +6,10 @@ option open (a longer first stint on a durable compound) gain value. This module
 estimates, per circuit:
 
 * the probability of a neutralisation starting on each lap, by kind (SC, VSC, red),
-  as a lap-1 "start incident" probability plus a constant per-lap hazard afterwards,
-  each shrunk towards the all-circuit average (empirical Bayes, ``PRIOR_LAPS``);
+  as a lap-1 "start incident" probability plus a per-lap hazard afterwards, each shrunk
+  towards the all-circuit average (empirical Bayes, ``PRIOR_LAPS``). The hazard after lap 1
+  varies through the race by a shape shared by all circuits and kinds (``phase``): the
+  laps right after the start are ~2-3x riskier than mid-race;
 * how long each kind lasts (laps, median over history);
 * how much cheaper a pit stop is under each kind, measured from stops made under
   neutralisation versus the field's lap times on the same laps.
@@ -30,6 +32,18 @@ PRIOR_STARTS = 3.0        # shrinkage strength for lap-1 incident probability (r
 DEFAULT_PIT_FACTOR = {"SC": 0.5, "VSC": 0.65, "RED": 0.0}
 DEFAULT_DURATION = {"SC": 4, "VSC": 2, "RED": 2}
 MAX_DURATION = {"SC": 10, "VSC": 6, "RED": 6}
+# Race-phase shape of the hazard after lap 1: upper edges of race progress (lap-1)/N, and
+# a multiplier per bin estimated from all races, shrunk towards 1 with PRIOR_PHASE events.
+# Two levels: the first 5% of the race after lap 1 (laps 2-4: incidents from the start,
+# cold tyres, a bunched field) vs the rest. Finer bins (mid-race pit windows, late race)
+# looked like structure in-sample but were noise on held-out races (2025-26 calibration).
+PHASE_EDGES = [0.05, 1.0001]
+PRIOR_PHASE = 1.0
+
+
+def phase_index(prog: np.ndarray, edges: list[float]) -> np.ndarray:
+    """Bin of each race-progress value (first upper edge it is below; last bin otherwise)."""
+    return np.minimum(np.searchsorted(np.asarray(edges), prog, side="right"), len(edges) - 1)
 
 
 def race_events(session_key: int, total_laps: int) -> list[dict]:
@@ -129,6 +143,26 @@ def pit_factors(laps: pd.DataFrame, events: pd.DataFrame, pit_losses: pd.DataFra
     return out
 
 
+def phase_shape(races: pd.DataFrame, events: pd.DataFrame, edges: list[float],
+                prior: float = PRIOR_PHASE) -> list[float]:
+    """Hazard multiplier per race-progress bin (all kinds and circuits pooled): events
+    starting in the bin over exposure (laps 2..N), relative to the overall rate, shrunk
+    towards 1. Normalised so the expected number of events per race is unchanged."""
+    exp = np.zeros(len(edges))
+    for n in races["TotalLaps"].astype(int):
+        exp += np.bincount(phase_index((np.arange(2, n + 1) - 1) / n, edges), minlength=len(edges))
+    run = events[events["start"] >= 2].merge(races["TotalLaps"], left_on="SessionKey", right_index=True,
+                                             suffixes=("_ev", ""))
+    cnt = np.bincount(phase_index((run["start"].to_numpy() - 1) / run["TotalLaps"].to_numpy(), edges),
+                      minlength=len(edges)).astype(float)
+    if exp.sum() == 0 or cnt.sum() == 0:
+        return [1.0] * len(edges)
+    base = cnt.sum() / exp.sum()
+    m = (cnt + prior) / (exp * base + prior)
+    m /= (m * exp).sum() / exp.sum()
+    return [float(x) for x in m]
+
+
 @dataclass
 class SCModel:
     hazard: dict = field(default_factory=dict)      # circuit -> kind -> per-lap hazard (lap ≥ 2)
@@ -138,12 +172,17 @@ class SCModel:
     duration: dict = field(default_factory=lambda: dict(DEFAULT_DURATION))
     pit_factor: dict = field(default_factory=lambda: dict(DEFAULT_PIT_FACTOR))
     history: dict = field(default_factory=dict)     # circuit -> races observed
+    phase_edges: list = field(default_factory=list)  # race-progress bin upper edges ([] = constant hazard)
+    phase: list = field(default_factory=list)        # hazard multiplier per bin (mean 1 over exposure)
 
     @classmethod
-    def fit(cls, laps: pd.DataFrame, events: pd.DataFrame, pit_losses: pd.DataFrame | None = None) -> "SCModel":
+    def fit(cls, laps: pd.DataFrame, events: pd.DataFrame, pit_losses: pd.DataFrame | None = None,
+            phase: bool = True) -> "SCModel":
         races = laps.groupby("SessionKey").agg(Circuit=("Circuit", "first"), TotalLaps=("TotalLaps", "first"))
         ev = events[events["SessionKey"].isin(races.index)]
         m = cls()
+        if phase:
+            m.phase_edges, m.phase = list(PHASE_EDGES), phase_shape(races, ev, PHASE_EDGES)
         exposure_all = float((races["TotalLaps"] - 1).sum())
         for k in KINDS:
             e = ev[ev["kind"] == k]
@@ -170,12 +209,21 @@ class SCModel:
         hz = self.hazard.get(circuit, self.global_hazard)
         st = self.start.get(circuit, self.global_start)
         out = {}
+        mult = self.phase_multiplier(total_laps)
         for k in KINDS:
             h = np.zeros(total_laps + 1)
             h[1] = st.get(k, 0.0)
-            h[2:] = hz.get(k, 0.0)
+            h[2:] = hz.get(k, 0.0) * mult[2:]
             out[k] = np.clip(h * scale, 0, 0.5)
         return out
+
+    def phase_multiplier(self, total_laps: int) -> np.ndarray:
+        """m[0..N]: race-phase multiplier of the hazard on each lap (1 where not modelled)."""
+        m = np.ones(total_laps + 1)
+        if self.phase:
+            laps_ = np.arange(2, total_laps + 1)
+            m[2:] = np.asarray(self.phase, float)[phase_index((laps_ - 1) / total_laps, self.phase_edges)]
+        return m
 
     def p_any(self, circuit: str, total_laps: int, scale: float = 1.0) -> float:
         h = sum(self.lap_hazard(circuit, total_laps, scale).values())

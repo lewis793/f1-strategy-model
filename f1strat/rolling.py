@@ -45,15 +45,21 @@ VARIANTS: dict[str, tuple | dict] = {
     "team": ("team",),
     "fuel_wear": ("fuel_wear",),
     "practice": {"practice": True},
+    "sc_constant": {"sc_phase": False},
 }
 
 
 def _spec(v) -> tuple[tuple, dict, bool]:
     """A variant is a tuple of terms, or {"terms": (...), "penalty": {kind: value},
-    "practice": bool} (practice: calibrate wear rates on that weekend's practice long runs)."""
+    "practice": bool, "sc_phase": bool} (practice: calibrate wear rates on that weekend's
+    practice long runs; sc_phase=False: constant safety-car hazard after lap 1)."""
     if isinstance(v, dict):
         return tuple(v.get("terms", ())), dict(v.get("penalty", {})), bool(v.get("practice", False))
     return tuple(v), {}, False
+
+
+def _sc_phase(v) -> bool:
+    return bool(v.get("sc_phase", True)) if isinstance(v, dict) else True
 
 
 def stint_slopes(model, race: pd.DataFrame, min_laps: int = 8) -> pd.DataFrame:
@@ -215,7 +221,8 @@ def run(laps: pd.DataFrame, pits: pd.DataFrame, events: pd.DataFrame, sessions: 
                                   "laps": lap["laps"], **slope_cols, "variant": name})
                 continue
             overtake = OvertakeModel.fit(train, ref)
-            rr, dd = _race_variant(ctx, model, sc, overtake, top_n, runs, oracle)
+            sc_v = sc if _sc_phase(v) else SCModel.fit(train, events, train_pits, phase=False)
+            rr, dd = _race_variant(ctx, model, sc_v, overtake, top_n, runs, oracle)
             race_rows.append({**rr, **slope_cols, "variant": name})
             driver_rows += [{**d, "variant": name} for d in dd]
         if verbose:
