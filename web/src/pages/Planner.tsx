@@ -71,9 +71,16 @@ export default function Planner({ index }: { index: any }) {
   const eng = useEngine<any>("planner", !isDefault && race ? { op: "planner", body: { race }, grid: `grid/${key}.bin` } : null);
   const res = isDefault ? base : eng.data ?? base;
   const busy = !isDefault && eng.busy;
+  // model uncertainty: the planner re-run once per bootstrap refit of the tyre model
+  const [showUnc, setShowUnc] = useState(false);
+  const reps = base?.replicates as any[] | undefined;
+  const unc = useEngine<any>("unc", showUnc && race && reps?.length
+    ? { op: "uncertainty", body: { race, replicates: reps }, grid: `grid/${key}.bin` } : null, 150);
+  const uncLab: Record<string, any> = unc.data?.labels ?? {};
 
   // ------------------------------------------------------------------ table, filters, compare
-  const strategies: any[] = res?.strategies ?? [];
+  const strategies: any[] = (res?.strategies ?? []).map((s: any) => uncLab[s.label]
+    ? { ...s, unc_lo: uncLab[s.label].gap_lo, unc_hi: uncLab[s.label].gap_hi, unc_p: uncLab[s.label].p_best } : s);
   const [fStops, setFStops] = useState<string[]>([]);
   const [fStart, setFStart] = useState<string[]>([]);
   const [fUses, setFUses] = useState<string[]>([]);
@@ -253,11 +260,29 @@ export default function Planner({ index }: { index: any }) {
                   { key: "green_gap", label: "green Δ (s)", num: true, fmt: (v: any) => signed(v) },
                   { key: "p_best", label: "P(best)", num: true, bar: [0, 1] as [number, number], fmt: (v: any) => pct(v) },
                 ] : []),
+                ...(showUnc && unc.data ? [
+                  { key: "unc_lo", label: "Δ range, model (s)", num: true,
+                    fmt: (v: any, r: any) => (v === undefined ? "–" : `${num(v, 1)} – ${num(r.unc_hi, 1)}`) },
+                  { key: "unc_p", label: useSc ? "P(best) incl. model" : "P(best), model", num: true, bar: [0, 1] as [number, number],
+                    fmt: (v: any) => (v === undefined ? "–" : pct(v)) },
+                ] : []),
               ]} />
           </Card>
           <div className="note">Tick rows to compare them (else the top 3 are shown). (n) = set already has n laps. Expected Δ averages
             over neutralisation scenarios with the team re-planning when one happens; green Δ assumes no interruption; P(best)
             = probability this plan ends up fastest.</div>
+          {reps?.length ? (
+            <div className="flex" style={{ alignItems: "center", gap: 12 }}>
+              <Toggle on={showUnc} onChange={setShowUnc}>Model uncertainty</Toggle>
+              {showUnc && (
+                <span className="note" style={{ margin: 0 }}>
+                  {unc.busy ? "running…" : unc.data ? `${unc.data.replicates} refits of the tyre model on resampled races` +
+                    (unc.data._ms ? ` · ${Math.round(unc.data._ms)} ms` : "") : ""}. Δ range = 90% interval of the gap to each
+                  refit's best plan; P(best) incl. model also averages over the refits, so it is less sure than P(best) alone.
+                </span>
+              )}
+            </div>
+          ) : null}
         </div>
         <div className="stack">
           <div className="flex">

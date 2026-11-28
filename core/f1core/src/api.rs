@@ -26,6 +26,9 @@ pub struct Correction {
     pub off: HashMap<String, f64>,
     #[serde(default)]
     pub slope: HashMap<String, f64>, // seconds per 10 laps of tyre life
+    /// seconds at the end of the race, linear in race progress (lap / total); race-level only
+    #[serde(default)]
+    pub prog: HashMap<String, f64>,
 }
 
 fn d_min_stint() -> usize { 5 }
@@ -94,10 +97,12 @@ pub fn build_grids(race: &RaceIn, buf: &[f64]) -> Result<[Option<Rc<Grid>>; NC],
         if let Some(corr) = &race.correction {
             let off = corr.off.get(name).copied().unwrap_or(0.0);
             let slope = corr.slope.get(name).copied().unwrap_or(0.0);
-            if off != 0.0 || slope != 0.0 {
+            let prog = corr.prog.get(name).copied().unwrap_or(0.0);
+            if off != 0.0 || slope != 0.0 || prog != 0.0 {
+                let n = race.total.max(1) as f64;
                 for lap in 0..spec.rows {
                     for life in 0..spec.cols {
-                        data[lap * spec.cols + life] += off + slope * life as f64 / 10.0;
+                        data[lap * spec.cols + life] += off + slope * life as f64 / 10.0 + prog * lap as f64 / n;
                     }
                 }
             }
@@ -267,6 +272,63 @@ pub fn planner(race: &RaceIn, buf: &[f64]) -> Result<Value, String> {
         })).collect());
     }
     Ok(out)
+}
+
+fn add_corr(base: &Option<Correction>, rep: &Correction) -> Correction {
+    let mut out = base.clone().unwrap_or_default();
+    for (dst, src) in [(&mut out.off, &rep.off), (&mut out.slope, &rep.slope), (&mut out.prog, &rep.prog)] {
+        for (k, v) in src {
+            *dst.entry(k.clone()).or_insert(0.0) += v;
+        }
+    }
+    out
+}
+
+/// Model uncertainty: re-run the optimiser once per bootstrap replicate (each given as a
+/// correction to the main model) and summarise, per strategy label, the spread of its gap
+/// to that replicate's best plan and its P(best) averaged over replicates (which then
+/// covers both model uncertainty and safety-car scenarios).
+pub fn uncertainty(race: &RaceIn, buf: &[f64], reps: &[Correction]) -> Result<Value, String> {
+    let scen = scenarios_for(race);
+    let mut gaps: HashMap<String, Vec<f64>> = HashMap::new();
+    let mut pbest: HashMap<String, f64> = HashMap::new();
+    let mut n_ok = 0usize;
+    for rep in reps {
+        let mut r = race.clone();
+        r.correction = Some(add_corr(&race.correction, rep));
+        let opt = optimiser(&r, buf)?;
+        let ranked = opt.optimise(scen.as_deref(), r.n_seq, r.spread, r.step);
+        if ranked.is_empty() {
+            continue;
+        }
+        n_ok += 1;
+        let best = ranked[0].time;
+        let mut seen: HashMap<String, f64> = HashMap::new();
+        for x in &ranked {
+            let lab = x.plan.label();
+            let e = seen.entry(lab.clone()).or_insert(f64::INFINITY);
+            *e = e.min(x.time - best);
+            *pbest.entry(lab).or_insert(0.0) += if scen.is_some() { x.p_best } else { 0.0 };
+        }
+        if scen.is_none() {
+            *pbest.entry(ranked[0].plan.label()).or_insert(0.0) += 1.0;
+        }
+        for (lab, g) in seen {
+            gaps.entry(lab).or_default().push(g);
+        }
+    }
+    let nr = n_ok.max(1) as f64;
+    let mut labels = serde_json::Map::new();
+    for (lab, g) in &gaps {
+        let mut v = g.clone();
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        labels.insert(lab.clone(), json!({
+            "p_best": r3(pbest.get(lab).copied().unwrap_or(0.0) / nr),
+            "gap_lo": r3(percentile(&v, 5.0)), "gap_mid": r3(percentile(&v, 50.0)), "gap_hi": r3(percentile(&v, 95.0)),
+            "best_frac": r3(v.iter().filter(|&&x| x <= 1e-9).count() as f64 / nr), "n": v.len(),
+        }));
+    }
+    Ok(json!({"replicates": n_ok, "labels": labels}))
 }
 
 /// Raw ranked plans (for parity tests and the Python Optimiser).
@@ -440,6 +502,10 @@ pub fn call(input: &str, buf: &[f64]) -> String {
         let race = || -> Result<RaceIn, String> { serde_json::from_value(v["race"].clone()).map_err(|e| format!("bad race: {e}")) };
         match op {
             "planner" => planner(&race()?, buf),
+            "uncertainty" => {
+                let reps: Vec<Correction> = serde_json::from_value(v["replicates"].clone()).map_err(|e| format!("bad replicates: {e}"))?;
+                uncertainty(&race()?, buf, &reps)
+            }
             "optimise" => optimise_raw(&race()?, buf),
             "hindsight" => hindsight(&race()?, buf, &v["windows"]),
             "replan" => replan(&race()?, buf, &v["plan"], &v["windows"]),

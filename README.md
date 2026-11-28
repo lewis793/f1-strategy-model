@@ -251,6 +251,23 @@ does not beat the time-based pick *before* the race (+0.02 places per driver, in
 (−0.22 … −0.09), so it is kept as the building block for live re-planning
 ([ROADMAP.md](ROADMAP.md)).
 
+**How sure is the planner?** (`f1strat/uncertainty.py`; the planner's *Model uncertainty*
+toggle). The tyre model is refitted on 20 race-resampled bootstraps; each refit becomes a
+per-compound correction (offset, wear rate, race progress) to the main model, which the
+engine re-plans with. Calibration on 200 held-out cases (top-5 finishers, 40 races): when
+the planner was ≥ 80% sure of its pick using safety-car scenarios alone, the pick was the
+hindsight-best sequence only 66% of the time, and 21% of the time the actual best had
+been given 0%. Averaging over the refits: ≥ 80% sure → right 78% of the time, 0% given to
+the actual best in 1% of cases; log score +0.26 per case (+0.06 … +0.46). The typical 90%
+range on the pick's time gap is ~1.4 s.
+
+| stated P(pick best) | SC only: cases, hit rate | incl. model uncertainty: cases, hit rate |
+|---|---|---|
+| < 40% | 5, 60% | 40, 35% |
+| 40–60% | 7, 0% | 57, 53% |
+| 60–80% | 26, 42% | 31, 68% |
+| ≥ 80% | 162, 66% | 72, 78% |
+
 **Single split** (`python -m f1strat evaluate`): trained on the 75 races before the test
 window, tested on the 16 most recent (2026 Monaco → Kuala Lumpur).
 

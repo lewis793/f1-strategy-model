@@ -7,6 +7,7 @@ Layout (all small JSON files, fetched on demand and cached by the browser):
 
     index.json                    races, circuits and their defaults, SC risk table, meta
     planner/{season}-{circuit}.json  default planner result (typical front-runner sets) + field
+                                     + model-uncertainty replicates (corrections to the main model)
     inv/{season}-{circuit}.json   every driver's reconstructed tyre sets for that weekend
     replay/{session_key}.json     race laps (columns), stints, events, sets, result, winner's picks
     eval.json, insights.json      held-out evaluation, scorecard, undercuts, overtaking
@@ -150,7 +151,10 @@ def build_web_data(out: Path = WEB_DATA, verbose: bool = True, only: set[str] | 
 
     # ------------------------------------------------------------------ planner defaults
     if do("planner"):
+        from .uncertainty import N_BOOT, bootstrap_models, replicate_corrections
         front = Inventory.typical(True).sets
+        reps = bootstrap_models(laps, N_BOOT, seed=0, terms=tuple(getattr(model, "terms", ()) or ()))
+        log(f"{len(reps)} bootstrap models (model uncertainty)")
         for season in seasons:
             for c in circuits:
                 ci = circ_info[c]
@@ -159,6 +163,7 @@ def build_web_data(out: Path = WEB_DATA, verbose: bool = True, only: set[str] | 
                 p["field"] = field(laps, model, c, season)
                 eg = engine_grids(model, c, season, ci["laps"])
                 p["engine"] = eg["meta"]
+                p["replicates"] = replicate_corrections(model, reps, c, season, ci["laps"], ci["temp"])
                 (out / "grid").mkdir(parents=True, exist_ok=True)
                 (out / "grid" / f"{season}-{slug(c)}.bin").write_bytes(eg["bytes"])
                 _dump(out / "planner" / f"{season}-{slug(c)}.json", p)

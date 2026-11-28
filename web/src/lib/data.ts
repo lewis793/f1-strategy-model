@@ -10,13 +10,28 @@ export function slug(s: string): string {
   return s.replace(/[^A-Za-z0-9]/g, "_");
 }
 
+// Cache busting: index.json is always revalidated; every other file is requested as
+// "file?v=<index.built>", so it comes straight from the browser cache until the next site
+// build and is fetched fresh after it (a plain force-cache would serve stale data forever).
+const INDEX = "index.json";
+
+function version(): Promise<string> {
+  return getJSON<any>(INDEX).then((ix) => String(ix?.built ?? ""));
+}
+
+function fetchJSON(url: string, cache: RequestCache): Promise<any> {
+  return fetch(url, { cache }).then((r) => {
+    if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+    return r.json();
+  });
+}
+
 export function getJSON<T = any>(path: string): Promise<T> {
   let p = json.get(path);
   if (!p) {
-    p = fetch(BASE + path, { cache: "force-cache" }).then((r) => {
-      if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
-      return r.json();
-    });
+    p = path === INDEX
+      ? fetchJSON(BASE + path, "no-cache")
+      : version().then((v) => fetchJSON(`${BASE}${path}?v=${encodeURIComponent(v)}`, "force-cache"));
     p.then((v) => settled.set(path, v)).catch(() => json.delete(path));
     json.set(path, p);
   }
@@ -28,7 +43,8 @@ export function peek<T = any>(path: string): T | undefined {
 }
 
 export function binURL(path: string): string {
-  return new URL(BASE + path, document.baseURI).href;
+  const v = settled.get(INDEX)?.built;
+  return new URL(BASE + path + (v ? `?v=${encodeURIComponent(v)}` : ""), document.baseURI).href;
 }
 
 /** Fire-and-forget fetch so a later getJSON resolves instantly. */

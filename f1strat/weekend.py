@@ -112,11 +112,15 @@ class WeekendCorrection:
     off: dict = field(default_factory=dict)     # compound -> seconds
     slope: dict = field(default_factory=dict)   # compound -> seconds per 10 laps of tyre life
     n_laps: dict = field(default_factory=dict)  # compound -> laps of evidence
+    prog: dict = field(default_factory=dict)    # compound -> seconds at race end (linear in RaceProgress)
 
     def apply(self, df: pd.DataFrame) -> np.ndarray:
         c = df["Compound"].astype(str)
-        return (c.map(self.off).fillna(0.0).to_numpy()
-                + c.map(self.slope).fillna(0.0).to_numpy() * df["TyreLife"].to_numpy(float) / LIFE_SCALE)
+        out = (c.map(self.off).fillna(0.0).to_numpy()
+               + c.map(self.slope).fillna(0.0).to_numpy() * df["TyreLife"].to_numpy(float) / LIFE_SCALE)
+        if self.prog:
+            out = out + c.map(self.prog).fillna(0.0).to_numpy() * df["RaceProgress"].to_numpy(float)
+        return out
 
     def summary(self) -> pd.DataFrame:
         return pd.DataFrame({"offset_s": self.off, "deg_s_per_10_laps": self.slope, "laps": self.n_laps})
