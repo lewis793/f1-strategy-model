@@ -237,6 +237,13 @@ the opening stint, so the term credits it to the tyre and flips S-H into H-S. Ab
 of wear error is the weekend's own behaviour — information practice (and, later, live
 laps) can supply and history can't.
 
+**Choosing by finishing position** (`f1strat/chooser.py`, `python -m f1strat.chooser_eval`):
+re-ranking the best plans by simulated finishing position (traffic, overtaking, SC risk)
+does not beat the time-based pick *before* the race (+0.02 places per driver, interval
+−0.03 … +0.07). Given the real field, race pace and tyre behaviour it gains 0.16 places
+(−0.22 … −0.09), so it is kept as the building block for live re-planning
+([ROADMAP.md](ROADMAP.md)).
+
 **Single split** (`python -m f1strat evaluate`): trained on the 75 races before the test
 window, tested on the 16 most recent (2026 Monaco → Kuala Lumpur).
 
