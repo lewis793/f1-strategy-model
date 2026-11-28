@@ -125,6 +125,15 @@ driver's switch with time gained, and the held-out rule tests.
 intensity, track temperature drop) rather than lap-time inflation alone; for live use the
 direct comparison of cars already on the other tyre. Pre-race prediction needs a forecast.
 ### 2. Live races
+**Step 1 done (2026-11-28): in-race tyre learning** (`f1strat/live.py`). Replaying 43 races
+at 20–80% distance: practice calibration + a strongly shrunk in-race correction (penalty
+300) improves rest-of-race lap error by 0.010 / 0.015 s at 50 / 65% and wear-rate error by
+0.003–0.005 s/lap (intervals exclude zero); weak shrinkage hurts. Small (2–3%), so live
+value must come mostly from race state.
+**Next (step 2):** an engine op that re-plans from any lap given the car's state (stints
+driven, current tyre age, sets and stops left, current neutralisation) and returns ranked
+remainders; then replay each race lap by lap and score the live calls against the oracle
+and against what teams did, before adding the position chooser with rivals' actual stops.
 **Why:** the engine is fast enough to re-plan every lap.
 **Approach:** a small Python service ingests live timing (needs a paid OpenF1 key or F1's
 own feed during sessions), updates each car's degradation from its own laps so far
