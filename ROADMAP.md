@@ -29,7 +29,7 @@ judged with the rolling evaluation (`python -m f1strat rolling`), not the single
   - *Where the error actually is:* of the stint-slope variance, ~30% is race × compound
     (that weekend's tyre behaviour, unknown before the race), ~17% is measurement noise,
     and the rest is stint-to-stint and doesn't repeat. So the next gains in tyre modelling
-    come from **information about this weekend** (practice, done below; #4 live updating),
+    come from **information about this weekend** (practice, done below; #3 live updating),
     not more structure in the historical model. Lesson for scoring: compare variants
     against a common oracle (`evaluate` with another variant's oracle), not each
     variant's own.
@@ -61,7 +61,7 @@ judged with the rolling evaluation (`python -m f1strat rolling`), not the single
   Pre-race it doesn't beat the time pick: its predicted gains (+0.4 places) don't predict
   real ones (correlation −0.1); mostly it undercuts rivals by 2–4 laps, which only works
   against rivals whose stops it knows. With full information it does gain places, and its
-  predictions become informative (correlation +0.4). So it's a **live-race tool** (#4):
+  predictions become informative (correlation +0.4). So it's a **live-race tool** (#3):
   re-choose by position once rivals' stops, pace and this race's tyre wear are observed.
   Not used in the planner's recommendation; the planner's race simulation already lets you
   compare plans by position for a field you set up.
@@ -75,7 +75,17 @@ judged with the rolling evaluation (`python -m f1strat rolling`), not the single
   Raising the hazard ×1.4 (a stand-in for the extra late-race exposure) changed 22% of
   picks and made them worse (+0.26 s; worse in 13% of cases, better in 2%), so it's
   unlikely to help. Real races cluster more than independent events predict, but that
-  comes from a few chaotic, mostly wet races, which the dry model doesn't cover (#3).
+  comes from a few chaotic, mostly wet races, which the dry model doesn't cover (#2).
+- **Out-lap / fresh tyres (2026-11-27)**: there is no extra cold-tyre cost to model. Pit
+  loss is measured as in-lap + out-lap − 2 × local pace, so the out-lap is already in it,
+  and its median is the same whichever compound is fitted, new or used (±0.03 s). The
+  opposite effect exists: the first flying lap on a new set is 0.21 s quicker (hard,
+  medium) / 0.44 s (soft) than the smooth tyre-life curve (`terms=("fresh",)`). The model
+  under-predicted the 249 measured undercuts by +0.45 s (median); with the term +0.30 s
+  (success 46% predicted vs 51% real; part of the rest is probably selection: teams
+  undercut when they see the car ahead struggling). Strategy: 3.8% of picks change, time
+  lost +0.10 s vs base (−0.05 … +0.30) under the base oracle and +0.08 s under its own:
+  no gain, so it stays an option, not default.
 
 ## Next
 
@@ -86,22 +96,14 @@ engine per resample, report intervals on expected Δ and P(best) in the planner.
 **Done when:** intervals cover the hindsight-best outcome at the nominal rate in rolling
 evaluation.
 
-### 2. Out-lap / cold-tyre penalty
-**Why:** the undercut data shows an out-lap effect the lap model ignores; it shifts the
-value of stopping a lap earlier.
-**Approach:** add an out-lap term per compound (pit-out laps are currently excluded from
-training) and pass it to the engine as an extra cost on the first lap of each stint.
-**Done when:** predicted undercut gains match the measured ones (median ~2 s, success by
-laps stayed out).
-
-### 3. Wet and mixed races
+### 2. Wet and mixed races
 **Why:** wet laps are excluded; mixed races are where strategy matters most.
 **Approach:** a crossover model (inters vs slicks lap-time difference vs track wetness,
 from rainfall and lap-time data) and slick-to-inter decision rules in the engine.
 **Done when:** the crossover lap is predicted within a couple of laps on held-out mixed
 races.
 
-### 4. Live races
+### 3. Live races
 **Why:** the engine is fast enough to re-plan every lap.
 **Approach:** a small Python service ingests live timing (needs a paid OpenF1 key or F1's
 own feed during sessions), updates each car's degradation from its own laps so far
@@ -114,7 +116,7 @@ position chooser needs to beat the time pick (see Done).
 neutralisation, and the in-race position chooser gains places over the time pick in
 `chooser_eval` with information limited to laps already run.
 
-### 5. Product
+### 4. Product
 - Planner: compare two cars/teams side by side; export a plan as a one-page brief.
 - Replay: scrub through a race lap by lap with the plan updating as the race unfolds.
 - Site build in CI: needs the data (~50 MB) somewhere CI can reach (release asset or

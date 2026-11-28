@@ -46,6 +46,7 @@ VARIANTS: dict[str, tuple | dict] = {
     "fuel_wear": ("fuel_wear",),
     "practice": {"practice": True},
     "sc_constant": {"sc_phase": False},
+    "fresh": ("fresh",),
 }
 
 
@@ -173,9 +174,10 @@ def _race_variant(ctx: RaceCtx, model, sc, overtake, top_n: int, runs: int, orac
 
 def run(laps: pd.DataFrame, pits: pd.DataFrame, events: pd.DataFrame, sessions: dict,
         variants: dict | None = None, start: str = "2025-01-01", top_n: int = 5, runs: int = 120,
-        verbose: bool = True, fast: bool = False) -> dict:
+        verbose: bool = True, fast: bool = False, oracle_terms: tuple = ()) -> dict:
     """``fast``: model fits + lap-level metrics only (lap error, stint slopes), no strategy
-    scoring; ~3 s per race and variant, for sweeping model settings."""
+    scoring; ~3 s per race and variant, for sweeping model settings. ``oracle_terms``: terms of
+    the model the common oracle is built from (default: the base model)."""
     variants = variants or VARIANTS
     compounds = load_compounds()
     practice = None
@@ -199,7 +201,8 @@ def run(laps: pd.DataFrame, pits: pd.DataFrame, events: pd.DataFrame, sessions: 
         if ctx is None:
             continue
         ref = LapModel(kind="hier").fit(train, compounds=compounds)       # common oracle
-        oracle = CalibratedModel(ref, fit_correction(ref, race, penalty=ORACLE_PENALTY))
+        oref = LapModel(kind="hier", terms=tuple(oracle_terms)).fit(train, compounds=compounds) if oracle_terms else ref
+        oracle = CalibratedModel(oref, fit_correction(oref, race, penalty=ORACLE_PENALTY))
         for name, v in variants.items():
             terms, pen, use_fp = _spec(v)
             if terms or pen:

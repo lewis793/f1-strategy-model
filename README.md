@@ -201,7 +201,9 @@ correlation with the real result 0.92, ~1.7 places mean error, ~33 passes per ra
 
 **Undercuts** (`position.undercut_events`): 265 green-flag cases of a car pitting within
 3.5 s of the car ahead, which pitted 1–6 laps later. Median gain 2 s; one lap later it
-works 35% of the time, 3+ laps later ~65–80%.
+works 35% of the time, 3+ laps later ~65–80%. The tyre model predicts a median 1.35 s (1.5 s with the
+optional fresh-tyre term: the first flying lap on a new set is 0.2–0.4 s quicker than the
+tyre-life curve); the rest is likely selection (teams undercut a car that is struggling).
 
 ## How good is it
 

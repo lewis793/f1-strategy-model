@@ -76,6 +76,8 @@ HIER_PENALTY = {
     "t_deg": 200.0,  # team x compound degradation per season (tyre-friendly cars)
     "g_fuelwear": 1e-3,   # tyre wear x fuel load, per compound (global)
     "s_fuelwear": 100.0,  # ... per season, shrunk to the global effect
+    "g_fresh": 1e-3,      # first flying lap on a set, per compound
+    "s_fresh": 100.0,     # ... per season
 }
 
 # Optional model terms (LapModel.terms):
@@ -96,7 +98,14 @@ HIER_PENALTY = {
 #     scored against common oracles). Much of the "low early wear" is drivers managing pace
 #     in the opening stint whatever tyre they're on; the term credits it to the tyre and
 #     starts flipping S-H into H-S. A shared (all-compound) version was no better.
-TERMS = ("race_prog", "team", "fuel_wear")
+#  "fresh": the first flying lap on a set (after the out-lap) is quicker than the smooth
+#     tyre-life curve, per compound: the fresh-tyre peak that makes undercuts work. In
+#     training it is the lap with TyreLife = age at stint start + 2; in the tyre grid (no
+#     stint start) it is TyreLife == 2, i.e. new sets. Lap 2 of the race is excluded (heavy,
+#     bunched field: slow for everyone, whatever the tyres).
+#     NOT default: 0.2-0.4 s per stop, closes a third of the undercut under-prediction, but
+#     picks don't improve (rolling evaluation, under base and fresh oracles).
+TERMS = ("race_prog", "team", "fuel_wear", "fresh")
 
 DIRTY_AIR_S = 1.5   # gap to the car ahead below which a lap counts as (partly) in dirty air
 
@@ -197,6 +206,13 @@ def hier_design(df: pd.DataFrame, columns: dict[str, int] | None = None, coef: n
         fuel = 1.0 - prog                     # fraction of the starting fuel still on board
         add(np.char.add("g:lifefuel:", comp.astype(str)), life * fuel, "g_fuelwear")
         add(np.char.add("s:lifefuel:", sc), life * fuel, "s_fuelwear")
+    if terms is None or "fresh" in terms:
+        tl = df["TyreLife"].to_numpy(float)
+        age0 = df["TyreAgeAtStart"].fillna(0).to_numpy(float) if "TyreAgeAtStart" in df else np.zeros(n)
+        lapn = df["LapNumber"].to_numpy(float) if "LapNumber" in df else np.full(n, 99.0)
+        first = ((tl - age0 == 2) & (lapn > 2)).astype(float)   # not the race's own lap 2
+        add(np.char.add("g:fresh:", comp.astype(str)), first, "g_fresh")
+        add(np.char.add("s:fresh:", sc), first, "s_fresh")
     if (terms is None or "team" in terms) and "Team" in df:
         team = df["Team"].fillna("UNKNOWN").astype(str).to_numpy()
         tk = np.char.add(np.char.add(df["Season"].astype(str).to_numpy().astype(str), ":"),
