@@ -268,6 +268,13 @@ range on the pick's time gap is ~1.4 s.
 | 60–80% | 26, 42% | 31, 68% |
 | ≥ 80% | 162, 66% | 72, 78% |
 
+**Wet and mixed races** (`f1strat/wet.py`, Insights → *Wet races*): wet laps are not used
+by the dry tyre model. For the 8 races since 2023 with real intermediate running, the tab
+shows pace on each tyre type vs dry pace, who switched when and what it gained. Teams
+switch as a herd, so only ~48 laps have both tyre types on track, and no simple crossover
+rule generalises yet (best: "follow the crowd", 61% held out). `python -m f1strat.history`
+adds 2018–2022 wet races from F1's timing archive (locked during race weekends).
+
 **Single split** (`python -m f1strat evaluate`): trained on the 75 races before the test
 window, tested on the 16 most recent (2026 Monaco → Kuala Lumpur).
 

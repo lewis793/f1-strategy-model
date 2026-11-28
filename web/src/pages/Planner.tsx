@@ -205,6 +205,7 @@ export default function Planner({ index }: { index: any }) {
               <div className="note" style={{ margin: 0 }}>
                 {practice.runs} long runs: wear {COMPOUNDS.filter((c) => practice.slope[c] !== undefined)
                   .map((c) => `${c[0]} ${signed(practice.slope[c] / 10, 3)}`).join(" · ")} s/lap vs history
+                {practice.upcoming ? ` (race not run yet; from ${(practice.sessions ?? []).join(", ").replace(/Practice /g, "FP")})` : ""}
               </div>
             )}
           </>

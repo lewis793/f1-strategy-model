@@ -101,11 +101,29 @@ judged with the rolling evaluation (`python -m f1strat rolling`), not the single
 
 ### 1. Wet and mixed races
 **Why:** wet laps are excluded; mixed races are where strategy matters most.
-**Approach:** a crossover model (inters vs slicks lap-time difference vs track wetness,
-from rainfall and lap-time data) and slick-to-inter decision rules in the engine.
-**Done when:** the crossover lap is predicted within a couple of laps on held-out mixed
-races.
-
+**Tried (2026-11-27), not usable yet:** only 8 races have real intermediate running
+(4,756 inter laps, 84 full-wet), and teams switch as a herd, so laps with both slicks and
+inters on track number ~48 across 7 races (0–8 per transition, except Melbourne 2025).
+The crossover moves 3–5 s per lap (Zandvoort 2023: slicks 22 s slower → 5 s faster in
+seven laps). A crossover rule on lap-time inflation vs dry pace ("slicks once within X%")
+does not generalise: leave-one-race-out it picks the faster tyre on 37% of overlap laps
+(slick inflation) / 11% (inter inflation), with the fitted threshold jumping 5–18%;
+"follow the first car proven faster" could be measured in only 3 green transitions. The
+dry-pace reference is itself uncertain (other seasons' laps when the race was wet).
+Of the simple rules, "follow the crowd" (share of the field already on inters) does best
+(61% held out) but is still weak evidence on 7 races.
+**In progress:** `f1strat/history.py` fetches 2018–2022 races from F1's timing archive
+(FastF1) and keeps those with wet running, in the same schema (`wet_laps.parquet`, plus
+dry-pace references per circuit/season). F1 answers 401 for the archive during race
+weekends (also outside sessions; seen on the 2026 Qatar weekend), so run
+`python -m f1strat.history` after the weekend (1–2 h: FastF1 allows 500 calls/h). Then
+rerun `python -m f1strat.wet` (rule tests) and `python -m f1strat web --only wet`.
+**Built:** the *Wet races* tab on Insights (`f1strat/wet.py`, `wet.json`): per race, pace
+on each tyre type vs dry pace, share of the field on inters, safety-car laps, every
+driver's switch with time gained, and the held-out rule tests.
+**Still needed for a model:** the older races; a track-wetness signal (rainfall
+intensity, track temperature drop) rather than lap-time inflation alone; for live use the
+direct comparison of cars already on the other tyre. Pre-race prediction needs a forecast.
 ### 2. Live races
 **Why:** the engine is fast enough to re-plan every lap.
 **Approach:** a small Python service ingests live timing (needs a paid OpenF1 key or F1's

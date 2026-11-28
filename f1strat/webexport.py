@@ -66,7 +66,44 @@ def practice_corrections(model, races: pd.DataFrame) -> dict:
             out[f"{int(r.Season)}-{slug(r.Circuit)}"] = {
                 "off": {}, "slope": {k: round(v, 4) for k, v in c.slope.items()}, "laps": c.n_laps,
                 "runs": int(fp.groupby(["SessionKey", "DriverNumber", "Stint"]).ngroups)}
+    out.update(upcoming_practice(model, races))
     return out
+
+
+def upcoming_practice(model, races: pd.DataFrame, horizon_days: int = 10) -> dict:
+    """The next race weekend (not run yet): its practice wear correction from the practice
+    sessions already finished, so the planner can use it before the race. Needs OpenF1
+    (skipped offline or when nothing is coming up)."""
+    from datetime import datetime, timedelta, timezone
+    from .weekend import fit_practice_wear, practice_sessions, weekend_practice
+    now = datetime.now(timezone.utc)
+    try:
+        sess = openf1.cached_get("sessions", {"year": now.year, "session_name": "Race"}, None)
+    except Exception:  # noqa: BLE001 - offline / API unavailable
+        return {}
+    nxt = sorted((s for s in sess if not s.get("is_cancelled") and not openf1.session_is_finished(s)
+                  and datetime.fromisoformat(s["date_start"]) < now + timedelta(days=horizon_days)),
+                 key=lambda s: s["date_start"])
+    if not nxt:
+        return {}
+    race = nxt[0]
+    circuit = race["circuit_short_name"]
+    hist = races[races["Circuit"] == circuit]
+    total = int(hist["Laps"].mode().iloc[0]) if len(hist) else 57
+    try:
+        done = [s["session_name"] for s in practice_sessions(race)]
+        fp = weekend_practice(race, total)
+    except Exception:  # noqa: BLE001
+        return {}
+    if fp.empty:
+        return {}
+    c = fit_practice_wear(model, fp)
+    if not c.slope:
+        return {}
+    return {f"{int(race['year'])}-{slug(circuit)}": {
+        "off": {}, "slope": {k: round(v, 4) for k, v in c.slope.items()}, "laps": c.n_laps,
+        "runs": int(fp.groupby(["SessionKey", "DriverNumber", "Stint"]).ngroups), "upcoming": True,
+        "sessions": done}}
 
 
 def build_web_data(out: Path = WEB_DATA, verbose: bool = True, only: set[str] | None = None) -> None:
@@ -234,6 +271,13 @@ def build_web_data(out: Path = WEB_DATA, verbose: bool = True, only: set[str] | 
         _dump(out / "insights.json", ins)
         log("insights.json")
 
+    # ------------------------------------------------------------------ wet races
+    if do("wet"):
+        from .history import WET_LAPS_PATH
+        if WET_LAPS_PATH.exists():
+            n = _dump(out / "wet.json", wet_data())
+            log(f"wet.json ({n // 1024} kB)")
+
     # ------------------------------------------------------------------ model page
     if do("model"):
         from .strategy import Optimiser, RaceSetup
@@ -317,6 +361,36 @@ def engine_replay(eng: dict, index: dict, out: Path, driver: str, sets: dict, ru
         res["sim"] = core.call("simulate", sim_race, grid, sim=sim)
     res["driver"] = driver
     return res
+
+
+def wet_data() -> dict:
+    """Everything the wet-races tab shows: per race, lap-by-lap tyre share and pace on each
+    tyre type vs dry pace, every slick/wet switch with time gained; plus the overlap laps
+    and the leave-one-race-out test of crossover rules."""
+    from . import wet
+    laps, refs = wet.load()
+    races = []
+    for sk, r in laps.groupby("SessionKey"):
+        circ, season = r["Circuit"].iloc[0], int(r["Season"].iloc[0])
+        ref, src = wet.dry_ref(refs, sk, circ, season)
+        s = wet.race_summary(r, ref) if np.isfinite(ref) else wet.race_summary(r, np.nan)
+        sw = wet.switches(r)
+        races.append({
+            "key": sk, "race": f"{circ} {season}", "circuit": circ, "season": season, "source": r["Source"].iloc[0],
+            "total": int(r["TotalLaps"].iloc[0]), "ref": ref, "ref_src": src,
+            "laps": {"lap": s.index.to_numpy(), **{k: s[k].to_numpy() for k in ("share_wet", "wet_pct", "slick_pct", "rain")},
+                     "neutral": s["neutral"].astype(bool).to_numpy()},
+            "switches": [{"driver": str(x.Driver), "dir": x.dir, "lap": int(x.lap), "main": bool(x.main),
+                          "offset": None if pd.isna(x.offset) else int(x.offset),
+                          "gain": None if pd.isna(x.gain) else round(float(x.gain), 2)} for x in sw.itertuples()] if len(sw) else [],
+            "signals": {d: (None if pd.isna(g["signal"].iloc[0]) else int(g["signal"].iloc[0]))
+                        for d, g in sw.groupby("dir")} if len(sw) else {},
+            "wet_laps": int(r["wet"].sum()),
+        })
+    races.sort(key=lambda x: (x["season"], x["race"]))
+    p = wet.overlap_points(laps, refs)
+    return {"races": races, "overlap": _records(p.drop(columns=["trend_wet"], errors="ignore")),
+            "rules": _records(wet.evaluate_rules(p)) if len(p) and p["race"].nunique() >= 4 else _records(pd.DataFrame())}
 
 
 def _records(df: pd.DataFrame) -> dict:

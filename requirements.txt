@@ -6,3 +6,4 @@ requests>=2.32
 pyarrow>=16
 pytest>=8
 streamlit>=1.65          # st.echarts_chart
+fastf1>=3.9  # older seasons (2018-2022) for wet-race analysis: python -m f1strat.history

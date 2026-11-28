@@ -7,7 +7,7 @@ import { records } from "../lib/records";
 import { setParams, useRoute } from "../lib/router";
 import { Card, Field, Metric, MultiSelect, NumberInput, Options, Segmented, Select, SideSlot, Slider, Table, Tabs } from "../ui/controls";
 
-const TABS = ["Team strategy scorecard", "Undercuts", "Overtaking"] as const;
+const TABS = ["Team strategy scorecard", "Undercuts", "Overtaking", "Wet races"] as const;
 
 export default function Insights() {
   const route = useRoute();
@@ -30,6 +30,7 @@ export default function Insights() {
       {tab === "Team strategy scorecard" && <Scorecard I={I} />}
       {tab === "Undercuts" && <Undercuts I={I} />}
       {tab === "Overtaking" && <Overtaking I={I} />}
+      {tab === "Wet races" && <WetRaces />}
     </>
   );
 }
@@ -220,5 +221,127 @@ function Overtaking({ I }: { I: any }) {
           ]} />
       </div>
     </div>
+  );
+}
+
+
+const WET_COLOR = "#4FC3F7";
+const SLICK_COLOR = "#FFB74D";
+
+function WetRaces() {
+  const { data: W, error } = useJSON<any>("wet.json");
+  const route = useRoute();
+  const races: any[] = W?.races ?? [];
+  const key = races.some((r) => r.key === route.params.wet) ? route.params.wet : races[races.length - 1]?.key;
+  const R = races.find((r) => r.key === key);
+  const [dirF, setDirF] = useState("all");
+  const charts = useMemo(() => {
+    if (!R) return null;
+    const L = R.laps;
+    const pace = new EC({ title: `${R.race}: pace on each tyre type vs dry pace`, height: 360, xTitle: "lap", yTitle: "% slower than dry",
+      y2Title: "share of field on inters/wets (%)", xMin: 1, xMax: R.total });
+    let start: number | null = null;
+    L.lap.forEach((lap: number, i: number) => {
+      if (L.neutral[i] && start === null) start = lap;
+      const last = i === L.lap.length - 1;
+      if (start !== null && (!L.neutral[i] || last)) {
+        pace.vband(start, L.neutral[i] ? lap : lap - 1, "SC/VSC");
+        start = null;
+      }
+    });
+    pace.line("share on inters/wets", L.lap, L.share_wet.map((v: number) => v * 100), { color: "#90A4AE", area: 0.12, yAxis: 1, width: 1, step: true });
+    pace.line("inters/wets (median)", L.lap, L.wet_pct, { color: WET_COLOR, symbol: "circle" });
+    pace.line("slicks (median)", L.lap, L.slick_pct, { color: SLICK_COLOR, symbol: "circle" });
+    for (const [d, lap] of Object.entries<any>(R.signals ?? {})) {
+      if (lap) pace.vline(lap, d === "to_wet" ? "inters faster" : "slicks faster", d === "to_wet" ? WET_COLOR : SLICK_COLOR);
+    }
+    const sw = R.switches.filter((x: any) => x.main && x.gain !== null && x.offset !== null && (dirF === "all" || x.dir === dirF));
+    const gain = new EC({ title: "Switch timing vs time gained (vs field median, across the transition)", height: 320, tooltip: "item",
+      xTitle: "laps after the first car was faster on the new tyre", yTitle: "s gained", zoom: null });
+    for (const d of ["to_slick", "to_wet"]) {
+      const x = sw.filter((e: any) => e.dir === d);
+      if (x.length) {
+        gain.scatter(d === "to_slick" ? "to slicks" : "to inters/wets", x.map((e: any) => e.offset), x.map((e: any) => e.gain),
+          { color: d === "to_slick" ? SLICK_COLOR : WET_COLOR, labels: x.map((e: any) => `${e.driver} lap ${e.lap}`), size: 9 });
+      }
+    }
+    gain.hline(0);
+    return { pace, gain };
+  }, [R, dirF]);
+  const overlapRows = useMemo(() => records(W?.overlap), [W]);
+  const overlap = useMemo(() => {
+    if (!overlapRows.length) return null;
+    const ec = new EC({ title: "Laps with both tyre types on track: which was faster?", height: 340, tooltip: "item",
+      xTitle: "slicks: % slower than dry", yTitle: "inters/wets: % slower than dry", zoom: null });
+    const groups: [string, boolean, string][] = [["slicks faster", true, SLICK_COLOR], ["inters/wets faster", false, WET_COLOR]];
+    for (const [lab, val, c] of groups) {
+      const x = overlapRows.filter((r: any) => r.slick_faster === val);
+      ec.scatter(lab, x.map((r: any) => r.slick_pct), x.map((r: any) => r.wet_pct), { color: c, labels: x.map((r: any) => `${r.race} lap ${r.lap}`) });
+    }
+    return ec;
+  }, [overlapRows]);
+  if (error) return <div className="err">{error}</div>;
+  if (!W) return <div className="skeleton" />;
+  const rules = records(W.rules);
+  const sw = (R?.switches ?? []).filter((x: any) => dirF === "all" || x.dir === dirF);
+  const ruleName: Record<string, string> = { slick_pct: "slicks' % off dry pace", wet_pct: "inters' % off dry pace",
+    rain3: "rain (last 3 laps)", share_wet: "share of field on inters" };
+  const seasons = races.map((r) => r.season);
+  return (
+    <>
+      <div className="note">{races.length} races with wet running ({Math.min(...seasons)}–{Math.max(...seasons)}). Pace is the median lap
+        of cars on each tyre type (green laps, no pit laps) relative to a dry reference: the 25th percentile of clean dry laps in the same
+        race, else the same circuit in the nearest season. The vertical line marks the first lap a car on the new tyre type beat the
+        median car still on the old one.</div>
+      <div className="flex">
+        <Field label="Race">
+          <Select value={key} options={races.map((r) => r.key)} onChange={(k) => setParams({ wet: k })}
+            format={(k) => { const r = races.find((x) => x.key === k); return r ? `${r.race} · ${r.wet_laps} wet laps` : k; }} />
+        </Field>
+        <Field label="Switches">
+          <Segmented value={dirF} options={["all", "to_wet", "to_slick"]} onChange={setDirF}
+            format={(d) => ({ all: "All", to_wet: "To inters", to_slick: "To slicks" } as Record<string, string>)[d]} />
+        </Field>
+      </div>
+      {R && (
+        <div className="metrics">
+          <Metric k="Laps" v={R.total} />
+          <Metric k="Dry reference" v={R.ref ? `${num(R.ref, 1)} s` : "–"} title={R.ref_src} />
+          <Metric k="Switches to inters" v={R.switches.filter((x: any) => x.dir === "to_wet").length} />
+          <Metric k="Switches to slicks" v={R.switches.filter((x: any) => x.dir === "to_slick").length} />
+          <Metric k="Source" v={R.source === "fastf1" ? "F1 archive" : "OpenF1"} />
+        </div>
+      )}
+      {charts && <Card><Chart ec={charts.pace} /></Card>}
+      <div className="row">
+        {charts && <Card><Chart ec={charts.gain} /></Card>}
+        <Card>
+          <Table rows={sw} rowKey={(r: any) => `${r.driver}-${r.dir}-${r.lap}`} maxHeight={320} cols={[
+            { key: "driver", label: "driver" },
+            { key: "dir", label: "switch", fmt: (v) => (v === "to_wet" ? "→ inters/wets" : "→ slicks") },
+            { key: "lap", label: "lap", num: true },
+            { key: "offset", label: "vs first faster", num: true, fmt: (v) => (v === null ? "–" : signed(v, 0)) },
+            { key: "gain", label: "gained (s)", num: true, fmt: (v) => (v === null ? "–" : signed(v, 1)) },
+          ]} />
+        </Card>
+      </div>
+      <h2>Can the crossover be predicted?</h2>
+      <div className="note">{overlapRows.length} laps across {new Set(overlapRows.map((r: any) => r.race)).size} races had at least two
+        cars on each tyre type: the only laps where the crossover is seen directly. Each rule below picks the faster tyre from one
+        number (slicks faster below a threshold), fitted on all other races and tested on the held-out one. A rule worth trusting needs
+        to beat the baseline clearly.</div>
+      <div className="row">
+        {overlap && <Card><Chart ec={overlap} /></Card>}
+        <Card>
+          <Table rows={rules} rowKey={(r: any) => r.feature} cols={[
+            { key: "feature", label: "rule: slicks faster when … is low", fmt: (v) => ruleName[v] ?? v },
+            { key: "races", label: "races", num: true },
+            { key: "accuracy", label: "held-out accuracy", num: true, fmt: (v) => pct(v) },
+            { key: "thr_min", label: "threshold range", num: true,
+              fmt: (v, r: any) => (v === null ? "–" : `${num(v, 2)} – ${num(r.thr_max, 2)}`) },
+          ]} />
+        </Card>
+      </div>
+    </>
   );
 }
