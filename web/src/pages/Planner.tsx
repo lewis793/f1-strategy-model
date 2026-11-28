@@ -216,7 +216,7 @@ export default function Planner({ index }: { index: any }) {
         {source === "Driver (weekend)" && invs?.length ? (
           <Field label="Driver">
             <Select value={driver ?? invs[0].number} options={invs.map((x) => x.number)} onChange={setDriver}
-              format={(n) => { const d = invs.find((x) => x.number === n); return d ? `${d.driver} · ${d.team}` : String(n); }} />
+              format={(n) => { const d = invs.find((x) => x.number === n); return d ? `${d.grid ? `P${d.grid} ` : ""}${d.driver} · ${d.team}` : String(n); }} />
           </Field>
         ) : null}
         {sets && <SetsEditor sets={sets} onChange={setSets} />}

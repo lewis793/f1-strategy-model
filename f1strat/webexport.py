@@ -70,23 +70,54 @@ def practice_corrections(model, races: pd.DataFrame) -> dict:
     return out
 
 
+def upcoming_race(horizon_days: int = 10) -> dict | None:
+    """The next race session that hasn't finished yet (within ``horizon_days``), or None
+    (also offline / when OpenF1 is unavailable)."""
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    try:
+        sess = openf1.cached_get("sessions", {"year": now.year, "session_name": "Race"}, None)
+    except Exception:  # noqa: BLE001
+        return None
+    nxt = sorted((s for s in sess if not s.get("is_cancelled") and not openf1.session_is_finished(s)
+                  and datetime.fromisoformat(s["date_start"]) < now + timedelta(days=horizon_days)),
+                 key=lambda s: s["date_start"])
+    return nxt[0] if nxt else None
+
+
+def upcoming_weekend(race: dict) -> list[dict]:
+    """Tyre sets so far (from the weekend's finished sessions) and qualifying order per
+    driver, for the planner's Driver option before the race."""
+    from .tyres import driver_inventories, weekend_sessions
+    invs = driver_inventories(race)
+    names = {}
+    grid = {}
+    for s in weekend_sessions(race):
+        try:
+            for x in openf1.cached_get("drivers", {"session_key": s["session_key"]}, str(s["session_key"])):
+                names[int(x["driver_number"])] = (x.get("name_acronym") or str(x["driver_number"]), x.get("team_name") or "")
+        except Exception:  # noqa: BLE001
+            pass
+        if s["session_name"] == "Qualifying":
+            try:
+                res = openf1.cached_get("session_result", {"session_key": s["session_key"]}, f"result_{s['session_key']}")
+                grid = {int(r["driver_number"]): int(r["position"]) for r in res if r.get("position")}
+            except Exception:  # noqa: BLE001
+                grid = {}
+    rows = [{"number": n, "driver": names.get(n, (str(n), ""))[0], "team": names.get(n, ("", ""))[1],
+             "grid": grid.get(n), "sets": {c: [int(a) for a in v.ages(c)] for c in DRY_COMPOUNDS}}
+            for n, v in invs.items()]
+    return sorted(rows, key=lambda r: (r["grid"] is None, r["grid"] or 99, r["number"]))
+
+
 def upcoming_practice(model, races: pd.DataFrame, horizon_days: int = 10) -> dict:
     """The next race weekend (not run yet): its practice wear correction from the practice
     sessions already finished, so the planner can use it before the race. Needs OpenF1
     (skipped offline or when nothing is coming up)."""
-    from datetime import datetime, timedelta, timezone
     from .weekend import fit_practice_wear, practice_sessions, weekend_practice
-    now = datetime.now(timezone.utc)
-    try:
-        sess = openf1.cached_get("sessions", {"year": now.year, "session_name": "Race"}, None)
-    except Exception:  # noqa: BLE001 - offline / API unavailable
+    race = upcoming_race(horizon_days)
+    if race is None:
         return {}
-    nxt = sorted((s for s in sess if not s.get("is_cancelled") and not openf1.session_is_finished(s)
-                  and datetime.fromisoformat(s["date_start"]) < now + timedelta(days=horizon_days)),
-                 key=lambda s: s["date_start"])
-    if not nxt:
-        return {}
-    race = nxt[0]
     circuit = race["circuit_short_name"]
     hist = races[races["Circuit"] == circuit]
     total = int(hist["Laps"].mode().iloc[0]) if len(hist) else 57
@@ -184,6 +215,16 @@ def build_web_data(out: Path = WEB_DATA, verbose: bool = True, only: set[str] | 
              "sets": {c: [int(a) for a in v.ages(c)] for c in DRY_COMPOUNDS}} for n, v in sorted(invs.items())]
         if do("inv"):
             _dump(out / "inv" / f"{int(r.Season)}-{slug(r.Circuit)}.json", inv_by[(int(r.Season), r.Circuit)])
+    nxt = upcoming_race() if do("inv") else None
+    if nxt is not None:
+        try:
+            up = upcoming_weekend(nxt)
+            if up:
+                _dump(out / "inv" / f"{int(nxt['year'])}-{slug(nxt['circuit_short_name'])}.json", up)
+                log(f"upcoming {nxt['year']} {nxt['circuit_short_name']}: tyre sets for {len(up)} drivers"
+                    f"{', with qualifying order' if any(r['grid'] for r in up) else ''}")
+        except Exception as e:  # noqa: BLE001
+            log(f"upcoming weekend skipped: {e}")
     log("inventories")
 
     # ------------------------------------------------------------------ planner defaults

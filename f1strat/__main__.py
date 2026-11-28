@@ -6,6 +6,8 @@
     train     fit the final model on all data and save it (+ SC and overtaking models)
     insights  team strategy scorecard and undercut table (artifacts/)
     web       precompute the web app's data + engine grids (web/public/data/)
+    update    after a session or race: fetch, rebuild, retrain if needed, export, build the site
+              (--deploy also publishes it)
     strategy  rank strategies for a race
 """
 
@@ -239,6 +241,65 @@ def cmd_strategy(a):
     print(out.to_string(index=False, float_format=lambda x: f"{x:+.1f}s"))
 
 
+def cmd_update(a):
+    """Everything after a session or race, in order. Stops before publishing unless --deploy."""
+    import subprocess
+    import time
+    from pathlib import Path
+    from . import openf1
+    from .site import build_site, deploy
+    t0 = time.time()
+
+    def step(msg):
+        print(f"\n== [{time.time() - t0:5.0f}s] {msg}", flush=True)
+
+    if openf1.OFFLINE:
+        sys.exit("update needs OpenF1: unset F1STRAT_OFFLINE")
+    try:
+        openf1.cached_get("sessions", {"year": DEFAULT_SEASONS[-1], "session_name": "Race"}, None)
+    except Exception as e:  # noqa: BLE001
+        sys.exit(f"OpenF1 is not answering ({e}); it locks during live sessions, try again after the session")
+    before = set(pd.read_parquet(config.LAPS_PATH, columns=["SessionKey"])["SessionKey"].unique())         if config.LAPS_PATH.exists() else set()
+    step("fetch new races and weekend sessions")
+    cmd_fetch(a)
+    step("rebuild lap table")
+    cmd_build(a)
+    laps = pd.read_parquet(config.LAPS_PATH)
+    new = sorted(set(laps["SessionKey"].unique()) - before)
+    names = laps[laps["SessionKey"].isin(new)].groupby("SessionKey")[["Season", "Circuit"]].first()
+    if new or a.retrain:
+        step(f"retrain ({len(new)} new race(s): {', '.join(f'{r.Circuit} {r.Season}' for r in names.itertuples()) or 'forced'})")
+        cmd_train(argparse.Namespace(kind="hier", no_team=False, terms=None, with_extra=False, no_compounds=False))
+        step("insights (events, undercuts, team scorecard)")
+        cmd_insights(a)
+    else:
+        step("no new races: models unchanged")
+    step("export site data and build the site")
+    build_site(Path(a.out), data=True, wasm=a.wasm)
+    step("tests")
+    ok = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=config.ROOT).returncode == 0
+    import json
+    ix = json.loads((config.ROOT / "web" / "public" / "data" / "index.json").read_text(encoding="utf-8"))
+    up = {k: v for k, v in ix.get("practice_corr", {}).items() if v.get("upcoming")}
+    print("\n== summary")
+    print(f"races in the model: {laps['SessionKey'].nunique()} (new: {len(new)}); last race {ix['last_race']}")
+    for k, v in up.items():
+        per_lap = ", ".join(f"{c[0]} {s / 10:+.3f}" for c, s in v["slope"].items())
+        print(f"upcoming {k}: practice wear vs history {per_lap} s/lap ({', '.join(v.get('sessions', []))})")
+        pj = config.ROOT / "web" / "public" / "data" / "planner" / f"{k}.json"
+        if pj.exists():
+            top = json.loads(pj.read_text(encoding="utf-8"))["strategies"][:3]
+            print("  planner (history only): " + "; ".join(f"{t['label']} stops {t['pit_laps']} ({t['gap']:+.1f}s)" for t in top))
+    print(f"tests: {'passed' if ok else 'FAILED'}")
+    if not a.deploy:
+        print(f"site built in {a.out}; not published (run with --deploy to publish)")
+        return
+    if not ok:
+        sys.exit("tests failed: not publishing")
+    step("publish to GitHub Pages")
+    print("gh-pages", deploy(Path(a.out), f"Site update: {len(new)} new race(s), data {ix['built']}"))
+
+
 def cmd_site(a):
     from pathlib import Path
     from .site import build_site
@@ -302,6 +363,14 @@ def main(argv=None):
 
     s = sub.add_parser("insights", help="team strategy scorecard and undercut table")
     s.set_defaults(fn=cmd_insights)
+
+    s = sub.add_parser("update", help="after a session or race: fetch, rebuild, retrain if needed, export, build")
+    s.add_argument("--seasons", type=int, nargs="+", default=DEFAULT_SEASONS)
+    s.add_argument("--retrain", action="store_true", help="retrain even without new races")
+    s.add_argument("--wasm", action="store_true", help="also rebuild the WebAssembly engine")
+    s.add_argument("--out", default="site")
+    s.add_argument("--deploy", action="store_true", help="publish the built site to GitHub Pages if tests pass")
+    s.set_defaults(fn=cmd_update)
 
     s = sub.add_parser("site", help="build the static website (GitHub Pages) into --out")
     s.add_argument("--out", default="site")

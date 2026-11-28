@@ -51,3 +51,27 @@ def build_site(out_dir: Path, data: bool = True, wasm: bool = True) -> Path:
     size = sum(f.stat().st_size for f in out_dir.rglob("*") if f.is_file()) / 1e6
     print(f"built {out_dir} ({size:.0f} MB incl. data)")
     return out_dir
+
+
+def deploy(site_dir: Path, message: str, branch: str = "gh-pages") -> str:
+    """Publish ``site_dir`` to the repo's ``gh-pages`` branch (built files only), using a
+    working copy in cache/gh-pages. Returns the new commit id."""
+    import subprocess
+    from . import config
+    def git(*args, cwd=None) -> str:
+        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+    remote = git("remote", "get-url", "origin", cwd=config.ROOT)
+    wc = config.CACHE_DIR / "gh-pages"
+    if (wc / ".git").exists():
+        git("fetch", "-q", "origin", branch, cwd=wc)
+        git("reset", "-q", "--hard", f"origin/{branch}", cwd=wc)
+    else:
+        git("clone", "-q", "--branch", branch, "--single-branch", remote, str(wc))
+    git("rm", "-rq", "--ignore-unmatch", ".", cwd=wc)
+    shutil.copytree(site_dir, wc, dirs_exist_ok=True)
+    git("add", "-A", cwd=wc)
+    if not git("status", "--porcelain", cwd=wc):
+        return git("rev-parse", "--short", "HEAD", cwd=wc) + " (no changes)"
+    git("commit", "-q", "-m", message, cwd=wc)
+    git("push", "-q", "origin", branch, cwd=wc)
+    return git("rev-parse", "--short", "HEAD", cwd=wc)

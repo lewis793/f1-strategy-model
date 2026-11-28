@@ -28,6 +28,17 @@ python tests/parity_core.py             # Rust engine vs Python reference on eve
 python -m pytest
 ```
 
+After each session or race weekend, one command does all of the above that is needed:
+
+```bash
+python -m f1strat update                # fetch new sessions/races, rebuild, retrain if a race was added,
+                                        # export (incl. the next race's practice, tyre sets, quali order),
+                                        # build the site, run the tests, print a summary
+python -m f1strat update --deploy       # ... and publish to GitHub Pages if the tests pass
+```
+
+OpenF1 locks unauthenticated access during live sessions; run it between sessions.
+
 CLI:
 
 ```bash
