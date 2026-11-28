@@ -189,6 +189,7 @@ def build_web_data(out: Path = WEB_DATA, verbose: bool = True, only: set[str] | 
     # ------------------------------------------------------------------ planner defaults
     if do("planner"):
         from .uncertainty import N_BOOT, bootstrap_models, replicate_corrections
+        from .strategy import mandatory_min_stops, stint_cap
         front = Inventory.typical(True).sets
         reps = bootstrap_models(laps, N_BOOT, seed=0, terms=tuple(getattr(model, "terms", ()) or ()))
         log(f"{len(reps)} bootstrap models (model uncertainty)")
@@ -201,6 +202,7 @@ def build_web_data(out: Path = WEB_DATA, verbose: bool = True, only: set[str] | 
                 eg = engine_grids(model, c, season, ci["laps"])
                 p["engine"] = eg["meta"]
                 p["replicates"] = replicate_corrections(model, reps, c, season, ci["laps"], ci["temp"])
+                p["rules"] = {"stint_cap": stint_cap(c, season), "min_stops": mandatory_min_stops(c, season)}
                 (out / "grid").mkdir(parents=True, exist_ok=True)
                 (out / "grid" / f"{season}-{slug(c)}.bin").write_bytes(eg["bytes"])
                 _dump(out / "planner" / f"{season}-{slug(c)}.json", p)

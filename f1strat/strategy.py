@@ -48,6 +48,17 @@ def _plan(d: dict) -> "Strategy":
     return Strategy([(c, int(s), int(e)) for c, s, e in d["stints"]], float(d["time"]), [int(a) for a in d["ages"]])
 
 
+# Pirelli's per-set lap limits (laps counted over the whole weekend, so laps already on a
+# used set count too, as tyre life does here). Lusail: 18 (2023, after sidewall failures),
+# none in 2024, 25 (2025), 27 (2026). Over 57 laps 25/27 force at least two stops.
+STINT_CAPS: dict[tuple[str, int], int] = {("Lusail", 2023): 18, ("Lusail", 2025): 25, ("Lusail", 2026): 27}
+
+
+def stint_cap(circuit: str, season: int) -> int | None:
+    """Regulatory maximum laps on one set of tyres, if any."""
+    return STINT_CAPS.get((circuit, int(season)))
+
+
 def mandatory_min_stops(circuit: str, season: int) -> int:
     """Sporting-regulation minimum stops (Monaco has required two stops since 2025)."""
     if circuit == "Monte Carlo" and season >= 2025:
@@ -142,10 +153,13 @@ class Optimiser:
         return out
 
     def _life_limit(self, compound: str) -> int:
+        cap = stint_cap(self.setup.circuit, self.setup.season)
         if compound in self.setup.max_stint:
-            return int(self.setup.max_stint[compound])
-        lim = self.model.tyre_life_limit(self.setup.circuit, compound, self.setup.season) * self.setup.stint_slack
-        return int(max(lim, self.setup.min_stint + 1))
+            lim = int(self.setup.max_stint[compound])
+        else:
+            lim = self.model.tyre_life_limit(self.setup.circuit, compound, self.setup.season) * self.setup.stint_slack
+            lim = int(max(lim, self.setup.min_stint + 1))
+        return min(lim, cap) if cap else lim          # a regulatory cap always applies
 
     @staticmethod
     def windows(scen: dict | None) -> tuple:

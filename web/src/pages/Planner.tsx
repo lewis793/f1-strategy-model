@@ -233,7 +233,10 @@ export default function Planner({ index }: { index: any }) {
         <Metric k="Pit loss" v={`${num(pit)}s`} />
         <Metric k="P(neutralisation)" v={useSc && pAny !== undefined ? pct(Math.min(1, pAny)) : "off"} title="probability of at least one SC/VSC/red flag" />
         <Metric k="Stop under SC / VSC" v={`${pct(index.pit_factor.SC)} / ${pct(index.pit_factor.VSC)}`} />
-        <Metric k="Tyre-life caps S/M/H" v={res ? COMPOUNDS.map((c) => res.limits?.[c] ?? "–").join("/") : "–"} />
+        <Metric k="Tyre-life caps S/M/H" v={res ? COMPOUNDS.map((c) => res.limits?.[c] ?? "–").join("/") : "–"}
+          title={base?.rules?.stint_cap ? `Pirelli limit: ${base.rules.stint_cap} laps per set (laps from the whole weekend count)` : undefined} />
+        {base?.rules?.stint_cap ? <Metric k="Pirelli set limit" v={`${base.rules.stint_cap} laps`} title="maximum laps on one set over the weekend" /> : null}
+        {base?.rules?.min_stops > 1 ? <Metric k="Mandatory stops" v={`≥ ${base.rules.min_stops}`} /> : null}
         <Metric k="Compounds H/M/S" v={cn ? ["HARD", "MEDIUM", "SOFT"].map((c) => cn[c] ?? "?").join("/") : "–"} />
         <Metric k="Computed" v={isDefault ? "precomputed" : busy ? "…" : eng.data?._ms !== undefined ? `${Math.max(1, Math.round(eng.data._ms))} ms` : "–"} />
       </div>

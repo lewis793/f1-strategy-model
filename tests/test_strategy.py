@@ -75,3 +75,15 @@ def test_pit_loss_shifts_stop_count():
     cheap = Optimiser(FakeModel(), RaceSetup("X", 2024, 57, pit_loss=5.0, stint_slack=1.0)).optimise()
     dear = Optimiser(FakeModel(), RaceSetup("X", 2024, 57, pit_loss=40.0, stint_slack=1.0)).optimise()
     assert cheap.iloc[0]["stops"] >= dear.iloc[0]["stops"]
+
+
+def test_pirelli_stint_cap_forces_two_stops_at_lusail_2026():
+    from f1strat.strategy import stint_cap
+    assert stint_cap("Lusail", 2026) == 27 and stint_cap("Lusail", 2024) is None
+    opt = Optimiser(FakeModel(), RaceSetup("Lusail", 2026, 57, 22.0))
+    assert max(opt.limits.values()) <= 27
+    ranked = opt.optimise()
+    assert ranked.iloc[0]["plan"].stops >= 2
+    for p in ranked["plan"]:
+        ages = p.ages or [0] * len(p.stints)
+        assert all(a + (e - s + 1) <= 27 for (c, s, e), a in zip(p.stints, ages))

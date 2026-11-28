@@ -172,7 +172,8 @@ vs cars that stayed out on the same laps: **58% of a green stop under SC, 79% un
 free under a red flag.
 
 **Optimiser** (`strategy.py`): predicts a (compound × lap × tyre life) grid in one batch;
-for every compound sequence (1–3 stops, ≥2 compounds, Monaco ≥2 stops from 2025) and
+for every compound sequence (1–3 stops, ≥2 compounds, Monaco ≥2 stops from 2025, Pirelli's
+per-set lap limits where set: Lusail 18 / 25 / 27 laps in 2023 / 2025 / 2026) and
 assignment of sets, solves the optimal pit laps exactly by dynamic programming. With the
 SC model, candidate plans (best per sequence plus first-stop variants ±8 laps) are
 scored over ~100 scenarios (none, or SC/VSC/red starting on lap k, weighted by the
