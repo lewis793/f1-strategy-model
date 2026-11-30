@@ -95,6 +95,10 @@ training · evaluation · export       (per race)          race simulation      
   Web Worker. First load ≈ 0.4 s.
 - **Live races (future)**: a small Python service ingests timing data and pushes car state
   + an updated grid; the browser runs the same engine on it.
+  Built and evaluated so far (`f1strat/live.py`, `f1strat/live_position.py`): in-race tyre
+  learning (small gain), re-planning from any lap (little over a plan that reacts to safety
+  cars) and re-choosing by finishing position mid-race (no gain: −0.002 places per choice).
+  See ROADMAP.md, Live races.
 
 ## Interface
 

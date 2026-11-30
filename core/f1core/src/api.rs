@@ -4,7 +4,7 @@
 
 use crate::optimiser::{compound_index, Grid, Optimiser, Scenario, Setup, Strategy, Window, ABBR, NAMES, NC};
 use crate::sc::ScParams;
-use crate::sim::{percentile, simulate, Car, Event, Overtake};
+use crate::sim::{percentile, simulate_from, Car, Event, Overtake};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -336,6 +336,17 @@ pub fn uncertainty(race: &RaceIn, buf: &[f64], reps: &[Correction]) -> Result<Va
 pub fn live(race: &RaceIn, buf: &[f64], plan: &Value, lap: usize, windows: &Value) -> Result<Value, String> {
     let opt = optimiser(race, buf)?;
     let driven = parse_plan(plan)?;
+    let mut next = 1;
+    let last = driven.stints.len().saturating_sub(1);
+    for (i, &(_, s, e)) in driven.stints.iter().enumerate() {
+        if s != next || (e < s && i < last) {
+            return Err(format!("live: stints must be contiguous from lap 1 (got a stint {s}-{e})"));
+        }
+        next = e + 1;
+    }
+    if lap < 1 || lap > race.total {
+        return Err("live: lap must be within the race".into());
+    }
     let win = parse_windows(windows);
     let scen = scenarios_for(race);
     let rows = opt.live_options(lap, &driven, &win, scen.as_deref());
@@ -451,10 +462,18 @@ pub struct SimIn {
     pub traffic: bool,
     #[serde(default = "d_dirty")]
     pub dirty: f64,
+    /// start from the end of this lap (1 = race start after lap 1)
+    #[serde(default = "d_first")]
+    pub first_lap: usize,
 }
+
+fn d_first() -> usize { 1 }
 
 /// Simulate the field once per candidate plan of the focus car (common random numbers).
 pub fn simulate_field(sim: &SimIn, buf: &[f64]) -> Result<Value, String> {
+    if sim.cars.is_empty() {
+        return Err("simulate: no cars".into());
+    }
     let grids = build_grids(&sim.race, buf)?;
     let n = sim.race.total;
     let ov = Overtake { logit: sim.overtake.logit, b_adv: sim.overtake.b_adv, b_gap: sim.overtake.b_gap,
@@ -468,8 +487,8 @@ pub fn simulate_field(sim: &SimIn, buf: &[f64]) -> Result<Value, String> {
     let sc = if sim.race.use_sc || events.is_some() { sim.race.sc.as_ref() } else { None };
     if sim.plans.is_empty() {
         // whole field as given: every car's mean finishing position (simulation check)
-        let res = simulate(&base, &grids, n, sim.race.pit_loss, &ov, sc, events.as_deref(), sim.runs, sim.seed,
-                           sim.race.sc_scale, sim.traffic, sim.dirty, None);
+        let res = simulate_from(&base, &grids, n, sim.race.pit_loss, &ov, sc, events.as_deref(), sim.runs, sim.seed,
+                           sim.race.sc_scale, sim.traffic, sim.dirty, None, sim.first_lap);
         let nr = res.pos.len() as f64;
         let mean_pos: Vec<f64> = (0..base.len()).map(|c| res.pos.iter().map(|r| r[c] as f64).sum::<f64>() / nr).collect();
         return Ok(json!({"names": base.iter().map(|c| c.name.clone()).collect::<Vec<_>>(), "mean_pos": mean_pos,
@@ -482,8 +501,8 @@ pub fn simulate_field(sim: &SimIn, buf: &[f64]) -> Result<Value, String> {
         let mut cars = base.clone();
         cars[sim.focus].stints = plan.stints.clone();
         cars[sim.focus].ages = plan.ages.clone();
-        let res = simulate(&cars, &grids, n, sim.race.pit_loss, &ov, sc, events.as_deref(), sim.runs, sim.seed,
-                           sim.race.sc_scale, sim.traffic, sim.dirty, Some(sim.focus));
+        let res = simulate_from(&cars, &grids, n, sim.race.pit_loss, &ov, sc, events.as_deref(), sim.runs, sim.seed,
+                           sim.race.sc_scale, sim.traffic, sim.dirty, Some(sim.focus), sim.first_lap);
         let pos: Vec<f64> = res.pos.iter().map(|r| r[sim.focus] as f64).collect();
         let tm: f64 = res.t.iter().map(|r| r[sim.focus]).sum::<f64>() / res.t.len() as f64;
         let lap = res.lap_pos.unwrap();

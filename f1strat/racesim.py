@@ -173,8 +173,9 @@ class SimResult:
 def simulate(cars: list[Car], tg: TyreGrid, circuit: str, season: int, pit_loss: float, overtake,
              sc_model=None, events: list | None = None, runs: int = 200, seed: int = 0, sc_scale: float = 1.0,
              traffic: bool = True, dirty: float = 0.49, focus: int | None = None,
-             noise: float | None = None) -> SimResult:
-    """Simulate laps 2..N. ``events``: realised neutralisations [(start, end, kind)] for
+             noise: float | None = None, first_lap: int = 1) -> SimResult:
+    """Simulate laps ``first_lap``+1..N (default 2..N; ``start_gap`` = gap to the leader at the
+    end of ``first_lap``). ``events``: realised neutralisations [(start, end, kind)] for
     every run (no reaction: the given strategies are what happened); otherwise sampled
     from ``sc_model`` per run (cars react)."""
     N, C, R = tg.N, len(cars), runs
@@ -184,7 +185,7 @@ def simulate(cars: list[Car], tg: TyreGrid, circuit: str, season: int, pit_loss:
         run_events = [tuple(tuple(e) for e in events)] * R
         reacts = False
     elif sc_model is not None:
-        run_events = sample_events(sc_model, circuit, N, R, rng, sc_scale)
+        run_events = sample_events(sc_model, circuit, N, R, rng, sc_scale, first_lap=first_lap)
         reacts = True
     else:
         run_events, reacts = [()] * R, False
@@ -207,7 +208,7 @@ def simulate(cars: list[Car], tg: TyreGrid, circuit: str, season: int, pit_loss:
     n_pass = np.zeros(R)
     n_held = np.zeros(R)
     lap_pos = np.zeros((R, N + 1)) if focus is not None else None
-    for L in range(2, N + 1):
+    for L in range(max(first_lap, 1) + 1, N + 1):
         d, p, inl = D[kidx, :, L], P[kidx, :, L], IN[kidx, :, L]
         nk = NK[kidx, L]
         green = nk == 0
@@ -258,13 +259,14 @@ def simulate(cars: list[Car], tg: TyreGrid, circuit: str, season: int, pit_loss:
 
 def _engine_sim(cars: list[Car], tg: TyreGrid, circuit: str, season: int, pit_loss: float, overtake, *,
                 sc_model=None, events=None, runs: int = 200, seed: int = 0, sc_scale: float = 1.0,
-                traffic: bool = True, dirty: float = 0.49, focus: int = 0, plans: list | None = None) -> dict:
+                traffic: bool = True, dirty: float = 0.49, focus: int = 0, plans: list | None = None,
+                first_lap: int = 1) -> dict:
     """Run the Rust engine's field simulation (same rules as :func:`simulate`)."""
     from . import core
     race, grid = core.race_input(tg.opt, sc_model, sc_scale=sc_scale, use_sc=sc_model is not None)
     race["pit_loss"] = float(pit_loss)
     sim = {"race": race, "focus": int(focus), "runs": int(runs), "seed": int(seed), "traffic": bool(traffic),
-           "dirty": float(dirty), "plans": plans or [],
+           "dirty": float(dirty), "plans": plans or [], "first_lap": int(first_lap),
            "cars": [{"name": c.name, "pace": float(c.pace), "stints": [[x[0], int(x[1]), int(x[2])] for x in c.stints],
                      "ages": [int(a) for a in (c.ages or [0] * len(c.stints))], "start_gap": float(c.start_gap),
                      "correction": c.corr}

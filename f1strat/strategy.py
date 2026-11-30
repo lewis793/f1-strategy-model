@@ -360,6 +360,8 @@ class Optimiser:
                         plan={"stints": [list(x) for x in driven.stints], "ages": list(driven.ages or [0] * len(driven.stints))})
         recs = []
         for o in out.get("options", []):
+            if o.get("time") is None or o.get("gap") is None:   # infeasible remainder
+                continue
             p = _plan({**o, "time": o["time"]})
             recs.append({"label": p.label, "strategy": p.name, "plan": p, "next_stops": o["next_stops"],
                          "gap": o["gap"], "green": o["green"], "p_best": o["p_best"]})

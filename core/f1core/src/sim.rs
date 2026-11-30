@@ -147,12 +147,17 @@ pub const MAX_EVENTS: usize = 3;
 /// ends another can start (at most MAX_EVENTS). Events start from lap 2 (the simulation
 /// starts after lap 1).
 pub fn sample_events(sc: &ScParams, n: usize, runs: usize, rng: &mut Rng, scale: f64) -> Vec<Vec<Event>> {
+    sample_events_from(sc, n, runs, rng, scale, 1)
+}
+
+/// As [`sample_events`], for a simulation that starts after lap `first_lap`.
+pub fn sample_events_from(sc: &ScParams, n: usize, runs: usize, rng: &mut Rng, scale: f64, first_lap: usize) -> Vec<Vec<Event>> {
     let hz = sc.lap_hazard(n, scale);
     (0..runs)
         .map(|_| {
             let u: Vec<f64> = (0..=n).map(|_| rng.uniform()).collect();
             let mut evs = vec![];
-            let mut j = 2;
+            let mut j = first_lap + 1;
             while j <= n && evs.len() < MAX_EVENTS {
                 let mut acc = 0.0;
                 let mut kind = None;
@@ -189,12 +194,22 @@ pub struct SimResult {
 pub fn simulate(cars: &[Car], grids: &[Option<Rc<Grid>>; NC], n: usize, pit_loss: f64, ov: &Overtake,
                 sc: Option<&ScParams>, events: Option<&[Event]>, runs: usize, seed: u64, sc_scale: f64,
                 traffic: bool, dirty: f64, focus: Option<usize>) -> SimResult {
+    simulate_from(cars, grids, n, pit_loss, ov, sc, events, runs, seed, sc_scale, traffic, dirty, focus, 1)
+}
+
+/// As [`simulate`], starting from the end of lap `first_lap` (cars' `start_gap` = gap to the
+/// leader then). Laps up to `first_lap` are history: only later laps, stops and events count.
+#[allow(clippy::too_many_arguments)]
+pub fn simulate_from(cars: &[Car], grids: &[Option<Rc<Grid>>; NC], n: usize, pit_loss: f64, ov: &Overtake,
+                sc: Option<&ScParams>, events: Option<&[Event]>, runs: usize, seed: u64, sc_scale: f64,
+                traffic: bool, dirty: f64, focus: Option<usize>, first_lap: usize) -> SimResult {
+    let first_lap = first_lap.max(1);
     let nc = cars.len();
     let mut rng = Rng::new(seed);
     let pit_factor = sc.map(|s| s.pit_factor).unwrap_or([0.58, 0.79, 0.0]);
     let (run_events, reacts): (Vec<Vec<Event>>, bool) = match (events, sc) {
         (Some(ev), _) => (vec![ev.to_vec(); runs], false),
-        (None, Some(s)) => (sample_events(s, n, runs, &mut rng, sc_scale), true),
+        (None, Some(s)) => (sample_events_from(s, n, runs, &mut rng, sc_scale, first_lap), true),
         (None, None) => (vec![vec![]; runs], false),
     };
     // distinct event lists -> per-car tables
@@ -238,7 +253,7 @@ pub fn simulate(cars: &[Car], grids: &[Option<Rc<Grid>>; NC], n: usize, pit_loss
         let mut lp = vec![0.0; n + 1];
         let mut free = vec![0.0; nc];
         let mut expected = vec![0.0; nc];
-        for lap in 2..=n {
+        for lap in (first_lap + 1)..=n {
             let green = nk[lap] == 0;
             for c in 0..nc {
                 expected[c] = cars[c].pace + tb[c].delta[lap];

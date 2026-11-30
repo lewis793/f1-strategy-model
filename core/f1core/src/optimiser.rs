@@ -677,6 +677,7 @@ impl Optimiser {
                 Scored { time: exp - offset, green: rem[q], p_best: pb[q] / wsum, scenario_times: t[q].clone(), plan: p }
             }).collect()
         };
+        rows.retain(|r| r.time.is_finite());              // infeasible remainders
         rows.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap());
         rows
     }

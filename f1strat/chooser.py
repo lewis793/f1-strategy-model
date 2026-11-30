@@ -88,7 +88,7 @@ def candidates(ranked: pd.DataFrame, max_gap: float = MAX_GAP_S, k: int = MAX_CA
 def choose_by_position(ranked: pd.DataFrame, field: list[Car], idx: int, tg: TyreGrid, circuit: str, season: int,
                        pit_loss: float, overtake, sc_model=None, seed: int = 0, min_gain: float = MIN_GAIN,
                        runs_screen: int = RUNS_SCREEN, runs_final: int = RUNS_FINAL, keep: int = KEEP,
-                       fields: list[list[Car]] | None = None) -> dict:
+                       fields: list[list[Car]] | None = None, first_lap: int = 1, events=None) -> dict:
     """Re-rank the optimiser's candidates for car ``idx`` of ``field`` by simulated finishing
     position. Returns {plan, time_plan, table} where ``table`` has mean_pos / time per
     candidate from the final stage and ``plan`` is the chosen Strategy. ``fields``: several
@@ -104,7 +104,8 @@ def choose_by_position(ranked: pd.DataFrame, field: list[Car], idx: int, tg: Tyr
 
     def sim(pl, runs):
         parts = [compare_strategies(f, idx, pl, tg, circuit, season, pit_loss, overtake, sc_model=sc_model,
-                                    seed=seed + i, runs=max(10, runs // len(fields))).set_index("strategy")
+                                    seed=seed + i, runs=max(10, runs // len(fields)), first_lap=first_lap,
+                                    events=events).set_index("strategy")
                  for i, f in enumerate(fields)]
         out = parts[0][["label"]].copy()
         for col in ("mean_pos", "time", "p_points"):

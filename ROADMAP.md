@@ -141,9 +141,19 @@ over a good plan that reacts to safety cars.
 **Found on the way:** every "re-plan at the first neutralisation" yardstick knew all of the
 race's neutralisations (hindsight). Fixed everywhere (`evaluate.react_plan`, the engine's
 replay op, the rolling evaluation, the site's Replay page); rolling numbers re-run.
-**Next (step 3):** the position chooser with rivals' actual stops and pace, re-planning by
-simulated finishing position: the one place in-race information showed a clear gain
-(−0.16 places with full information).
+**Step 3 done (2026-11-30): in-race position chooser** (`f1strat/live_position.py`). The
+field simulator (Rust + Python) can now start from the end of any lap with the real gaps
+(check: from half distance with the real rest of the race, rank correlation with the result
+0.90 vs 0.83 for the order at that lap). At 25/45/65% distance each car re-chooses by
+simulated finishing position using only laps already run: real gaps, rivals' stints so far
+and their own best remainders (jittered), pace shown so far, in-race tyre learning. Scored
+in the real rest of the race (40 races, 1,970 choices): Δ −0.002 places per choice
+(−0.014 … +0.009); changes 5% of choices; when it does, −0.05 places for +2.1 s, while it
+predicted 0.44 places. With rivals' plans taken as known (partial, 21 races): −0.005.
+**Conclusion:** the full-information gain (−0.16) comes from rivals' future stops and pace,
+not from anything the race so far reveals. Live tool: time-optimal re-planning that reacts to
+safety cars (step 2) with the position simulation shown as information, not as the pick.
+**Next:** the Live page (below) when a live timing source is available.
 **Why:** the engine is fast enough to re-plan every lap.
 **Approach:** a small Python service ingests live timing (needs a paid OpenF1 key or F1's
 own feed during sessions), updates each car's degradation from its own laps so far
