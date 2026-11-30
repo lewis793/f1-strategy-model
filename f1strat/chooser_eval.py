@@ -30,7 +30,7 @@ import pandas as pd
 
 from . import config
 from .chooser import choose_by_position, field_samples, prerace_field, rival_options
-from .evaluate import ORACLE_PENALTY, clean_dry, quali_pace, realised_time
+from .evaluate import ORACLE_PENALTY, clean_dry, quali_pace, react_plan, realised_time
 from .fetch import finished_races
 from .model import LapModel, load_compounds
 from .position import OvertakeModel
@@ -122,7 +122,7 @@ def run(mode: str = "prerace", start: str = "2025-01-01", limit: int = 999) -> p
                 best = o_opt.hindsight_best(scen)
                 plans = {}
                 for k, p in (("time", tp_), ("pos", pp)):
-                    rp = o_opt.replan(p, scen)
+                    rp = react_plan(o_opt, p, ctx.wins)
                     plans[k] = (list(rp.stints), list(rp.ages))
                     if best is not None:
                         row[f"regret_{k}"] = realised_time(o_opt, p, ctx.wins) - best.time

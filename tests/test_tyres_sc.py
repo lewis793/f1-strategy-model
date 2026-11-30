@@ -133,3 +133,19 @@ def test_race_events_parsing(monkeypatch):
     monkeypatch.setattr(safety.openf1, "cached_get", lambda *a, **k: msgs)
     ev = safety.race_events(1, 50)
     assert [(e["kind"], e["start"], e["end"]) for e in ev] == [("SC", 5, 8), ("VSC", 20, 21), ("RED", 30, 32)]
+
+
+def test_react_plan_knows_only_the_current_neutralisation():
+    from f1strat.evaluate import react_plan, realised_time
+    from f1strat.strategy import Optimiser, RaceSetup
+    from f1strat.tyres import Inventory
+    from tests.test_strategy import FakeModel
+    opt = Optimiser(FakeModel(), RaceSetup("X", 2024, 50, 20.0, inventory=Inventory.typical(True)))
+    plan = opt.optimise().iloc[0]["plan"]
+    w1, w2 = (12, 14, 0.5), (35, 38, 0.5)
+    step = opt.replan(opt.replan(plan, {"windows": [w1]}), {"windows": [w2]})
+    got = react_plan(opt, plan, [w2, w1])                      # order of the list doesn't matter
+    assert got.stints == step.stints and got.ages == step.ages
+    # timed with both neutralisations, it can't beat the hindsight best
+    best = opt.hindsight_best({"windows": [w1, w2]})
+    assert realised_time(opt, plan, [w1, w2]) >= best.time - 1e-9

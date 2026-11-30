@@ -29,7 +29,7 @@ import pandas as pd
 
 from .config import DRY_COMPOUNDS
 from .evaluate import (ORACLE_PENALTY, actual_strategies, clean_dry, metrics, pit_loss_lookup, race_result,
-                       realised_time, realised_windows, residuals)
+                       react_plan, realised_time, realised_windows, residuals)
 from .model import LapModel, load_compounds
 from .position import OvertakeModel
 from .racesim import Car, TyreGrid, compare_strategies, field_from_race
@@ -162,7 +162,7 @@ def _race_variant(ctx: RaceCtx, model, sc, overtake, top_n: int, runs: int, orac
                     pass
                 if a["Driver"] in names and len(cars) >= 10:
                     idx = names.index(a["Driver"])
-                    rp = o_opt.replan(pick, scen)
+                    rp = react_plan(o_opt, pick, ctx.wins)
                     plans = {"actual": (cars[idx].stints, cars[idx].ages), "pick": (list(rp.stints), list(rp.ages))}
                     res = compare_strategies(cars, idx, plans, tg, ctx.circuit, ctx.season, ctx.pit_loss, overtake,
                                              sc_model=sc, events=ctx.ev_list, runs=runs, seed=ctx.sk % 10_000).set_index("strategy")

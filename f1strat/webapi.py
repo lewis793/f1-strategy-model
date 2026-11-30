@@ -286,7 +286,7 @@ def replay_picks(model, sc, overtake, race: pd.DataFrame, events: list, pit_loss
                  inventory: dict, sim: bool = True, runs: int = 150) -> dict:
     """The model's pre-race pick and the hindsight best for one driver, and (optionally)
     where each would have finished against the real field."""
-    from .evaluate import ORACLE_PENALTY
+    from .evaluate import ORACLE_PENALTY, react_plan
     from .racesim import compare_strategies, field_from_race, TyreGrid
     from .weekend import CalibratedModel, fit_correction
     circuit, season = race["Circuit"].iloc[0], int(race["Season"].iloc[0])
@@ -307,7 +307,7 @@ def replay_picks(model, sc, overtake, race: pd.DataFrame, events: list, pit_loss
         names = [c.name for c in cars]
         if driver in names and len(cars) >= 8 and best is not None:
             idx = names.index(driver)
-            rp = o_opt.replan(pre, {"windows": wins})
+            rp = react_plan(o_opt, pre, wins)
             plans = {"actual": (cars[idx].stints, cars[idx].ages),
                      "model pick (re-planned at SC)": (rp.stints, rp.ages),
                      "best with hindsight (time)": (best.stints, best.ages)}

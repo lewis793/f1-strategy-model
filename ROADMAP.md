@@ -130,10 +130,20 @@ at 20–80% distance: practice calibration + a strongly shrunk in-race correctio
 300) improves rest-of-race lap error by 0.010 / 0.015 s at 50 / 65% and wear-rate error by
 0.003–0.005 s/lap (intervals exclude zero); weak shrinkage hurts. Small (2–3%), so live
 value must come mostly from race state.
-**Next (step 2):** an engine op that re-plans from any lap given the car's state (stints
-driven, current tyre age, sets and stops left, current neutralisation) and returns ranked
-remainders; then replay each race lap by lap and score the live calls against the oracle
-and against what teams did, before adding the position chooser with rivals' actual stops.
+**Step 2 done (2026-11-28): live re-planning + closed-loop replay.** Engine op `live`
+(`Optimiser.live_options`) re-plans from any lap given the car's state and ranks the
+remainders by expected time over safety cars still to come. `live.evaluate_replay` drives
+the top-5 finishers of 40 races lap by lap. Time lost vs hindsight (median / mean):
+pre-race plan reacting to each neutralisation 1.24 / 4.49 s; live every lap 1.87 / 4.56;
+live + in-race tyre learning 1.90 / 4.28 (vs reacting −0.21 s, −0.79 … +0.32; in races
+with neutralisations −0.24 s, −0.55 … +0.04). On time alone, live re-planning adds little
+over a good plan that reacts to safety cars.
+**Found on the way:** every "re-plan at the first neutralisation" yardstick knew all of the
+race's neutralisations (hindsight). Fixed everywhere (`evaluate.react_plan`, the engine's
+replay op, the rolling evaluation, the site's Replay page); rolling numbers re-run.
+**Next (step 3):** the position chooser with rivals' actual stops and pace, re-planning by
+simulated finishing position: the one place in-race information showed a clear gain
+(−0.16 places with full information).
 **Why:** the engine is fast enough to re-plan every lap.
 **Approach:** a small Python service ingests live timing (needs a paid OpenF1 key or F1's
 own feed during sessions), updates each car's degradation from its own laps so far

@@ -109,6 +109,11 @@ def main(quick: bool = False):
                              windows=[list(w) for w in wins])
             t_rs += time.perf_counter() - t0
             n += 1
+            if len(py) == 0 or not rs["ranked"]:
+                # infeasible setup (e.g. a Pirelli set limit with too few stops allowed): both must agree
+                if len(py) != len(rs["ranked"]):
+                    errors.append(f"{label}: feasibility differs (python {len(py)}, rust {len(rs['ranked'])})")
+                continue
             compare_ranked(py, rs["ranked"], label, errors, stats)
             green_py = opt.green_strategies()
             gp = np.array([g.time for g in green_py]); gr = np.array([g["time"] for g in rs["green"]])

@@ -345,6 +345,26 @@ class Optimiser:
         memo[key] = best
         return best
 
+    def live_options(self, driven: Strategy, lap: int, windows=(), sc_model=None, sc_scale: float = 1.0,
+                     rows: int = 30) -> pd.DataFrame:
+        """Live re-planning (Rust engine): options for the rest of the race from ``lap`` (the
+        next lap to be driven) given the race so far (``driven``: stints driven, the current
+        one containing ``lap``) and current neutralisation ``windows`` ((start, end, pit
+        factor), ...). Ranked by expected time over safety cars still to come (if
+        ``sc_model``), else by time. Columns: label, plan, next_stops, gap, green, p_best."""
+        from . import core
+        if not core.available():
+            raise RuntimeError("live re-planning needs the Rust engine (core/f1core-py)")
+        race, grid = core.race_input(self, sc_model, sc_scale=sc_scale, use_sc=sc_model is not None, rows=rows)
+        out = core.call("live", race, grid, lap=int(lap), windows=[list(w) for w in windows],
+                        plan={"stints": [list(x) for x in driven.stints], "ages": list(driven.ages or [0] * len(driven.stints))})
+        recs = []
+        for o in out.get("options", []):
+            p = _plan({**o, "time": o["time"]})
+            recs.append({"label": p.label, "strategy": p.name, "plan": p, "next_stops": o["next_stops"],
+                         "gap": o["gap"], "green": o["green"], "p_best": o["p_best"]})
+        return pd.DataFrame(recs)
+
     def replan(self, plan: Strategy, scen: dict | None) -> Strategy:
         """The full strategy actually driven: ``plan`` until the first neutralisation of
         ``scen``, then the best reaction (same search as :meth:`_remainder`)."""
@@ -385,7 +405,7 @@ class Optimiser:
                 if res is not None and res[0] < best:
                     best, best_res, best_aged = res[0], res, aged
         if best_res is None:
-            return plan
+            return Strategy(plan.stints, self.evaluate(plan.lengths, plan.ages or None, scen).time, list(plan.ages))  # no reaction possible: same plan, timed under the scenario
         segs = best_res[1]
         stints = list(plan.stints[:i]) + [(c, s_i, segs[0][2])] + [tuple(x) for x in segs[1:]]
         new_ages = list(ages[:i + 1]) + [a for _, a in best_aged]

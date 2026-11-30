@@ -499,13 +499,19 @@ impl Optimiser {
         best
     }
 
+    /// `plan` with its time under `win` (plans parsed from JSON carry no time).
+    fn timed(&self, plan: &Strategy, win: &[Window]) -> Strategy {
+        let t = self.evaluate(&plan.lengths(), Some(&plan.ages), win).map(|s| s.time).unwrap_or(f64::NAN);
+        Strategy { time: t, ..plan.clone() }
+    }
+
     /// Full strategy driven: `plan` until the first neutralisation, then the best reaction.
     pub fn replan(&self, plan: &Strategy, win: &[Window]) -> Strategy {
         if win.is_empty() {
-            return plan.clone();
+            return self.timed(plan, win);
         }
         let k = win.iter().map(|w| w.0).min().unwrap();
-        let i = match plan.stints.iter().position(|&(_, s, e)| s <= k && k <= e) { Some(i) => i, None => return plan.clone() };
+        let i = match plan.stints.iter().position(|&(_, s, e)| s <= k && k <= e) { Some(i) => i, None => return self.timed(plan, win) };
         let (c, s_i, _) = plan.stints[i];
         let ages = if plan.ages.is_empty() { vec![0; plan.stints.len()] } else { plan.ages.clone() };
         let life_k = ages[i] + (k - s_i) + 1;
@@ -556,7 +562,7 @@ impl Optimiser {
             }
             nn += 1;
         }
-        let Some((segs, aged)) = best_res else { return plan.clone() };
+        let Some((segs, aged)) = best_res else { return self.timed(plan, win) };
         let mut stints: Vec<(usize, usize, usize)> = plan.stints[..i].to_vec();
         stints.push((c, s_i, segs[0].2));
         stints.extend(segs[1..].iter().map(|&(cc, s, e)| (cc.unwrap(), s, e)));
@@ -565,6 +571,114 @@ impl Optimiser {
         let lengths: Vec<(usize, usize)> = stints.iter().map(|&(cc, s, e)| (cc, e - s + 1)).collect();
         let t = self.evaluate(&lengths, Some(&new_ages), win).map(|s| s.time).unwrap_or(f64::NAN);
         Strategy { stints, time: t, ages: new_ages }
+    }
+
+    /// Live re-planning. `driven` is the race so far: its stints up to and including the
+    /// current one, which must contain `lap` (the next lap to be driven; laps before it are
+    /// history, the current stint's planned end is ignored). Returns one option per
+    /// remaining tyre sequence (sets and stops left, two-compound rule), each with its best
+    /// pit laps, as full-race plans. With `scenarios` and no current neutralisation they are
+    /// ranked by expected time over safety-car scenarios that start after `lap` (re-planning
+    /// at the event, as pre-race); otherwise by time with the current windows `win`.
+    pub fn live_options(&self, lap: usize, driven: &Strategy, win: &[Window], scenarios: Option<&[Scenario]>) -> Vec<Scored> {
+        let k = lap;
+        let Some(i) = driven.stints.iter().position(|&(_, s, e)| s <= k && k <= e.max(s)) else { return vec![] };
+        let (c, s_i, _) = driven.stints[i];
+        let ages = if driven.ages.is_empty() { vec![0; driven.stints.len()] } else { driven.ages.clone() };
+        let life_k = ages[i] + (k - s_i) + 1;
+        let mut used = 0u8;
+        for j in 0..=i {
+            used |= 1 << driven.stints[j].0;
+        }
+        let mut left: Vec<Vec<usize>> = (0..NC).map(|cc| self.inv[cc].clone()).collect();
+        for j in 0..=i {
+            let cc = driven.stints[j].0;
+            let aj = ages[j] as i64 - if j == 0 { self.first_extra as i64 } else { 0 };
+            if let Some(q) = left[cc].iter().position(|&x| x as i64 == aj) {
+                left[cc].remove(q);
+            } else if !left[cc].is_empty() {
+                left[cc].remove(0);
+            }
+        }
+        let stops_left = self.setup.max_stops as i64 - i as i64;
+        let min_left = self.setup.min_stops as i64 - i as i64;
+        let row0 = self.row(c, life_k, k, k - s_i, win);
+        let mut plans: Vec<Strategy> = vec![];
+        let mut nn = min_left.max(0);
+        while nn <= stops_left.max(0) {
+            for tail in product(&self.comps, nn as usize) {
+                let mut u = used;
+                for &t in &tail {
+                    u |= 1 << t;
+                }
+                if u.count_ones() < 2 {
+                    continue;
+                }
+                let mut count = [0usize; NC];
+                for &t in &tail {
+                    count[t] += 1;
+                }
+                if (0..NC).any(|cc| count[cc] > left[cc].len()) {
+                    continue;
+                }
+                let mut avail = left.clone();
+                let aged: Vec<(usize, usize)> = tail.iter().map(|&cc| (cc, avail[cc].remove(0))).collect();
+                if let Some((v, segs)) = self.solve(k, &row0, &aged, win) {
+                    let mut stints: Vec<(usize, usize, usize)> = driven.stints[..i].to_vec();
+                    stints.push((c, s_i, segs[0].2));
+                    stints.extend(segs[1..].iter().map(|&(cc, s, e)| (cc.unwrap(), s, e)));
+                    let mut new_ages = ages[..=i].to_vec();
+                    new_ages.extend(aged.iter().map(|&(_, a)| a));
+                    plans.push(Strategy { stints, time: v, ages: new_ages });
+                }
+            }
+            nn += 1;
+        }
+        if plans.is_empty() {
+            return vec![];
+        }
+        // time of the remainder (from lap k on): the ranking without future scenarios
+        let rem: Vec<f64> = plans.iter().map(|p| p.time).collect();
+        let future: Vec<Scenario> = match scenarios {
+            Some(sc) if win.is_empty() => {
+                let f: Vec<Scenario> = sc.iter().filter(|x| x.kind == 0 || x.start > k).cloned().collect();
+                if f.iter().any(|x| x.kind != 0) { f } else { vec![] }
+            }
+            _ => vec![],
+        };
+        let mut rows: Vec<Scored> = if future.is_empty() {
+            plans.into_iter().zip(rem).map(|(p, r)| Scored { time: r, green: r, p_best: 0.0, scenario_times: vec![], plan: p }).collect()
+        } else {
+            // condition on no event before lap k: green keeps the leftover probability mass
+            let ev_mass: f64 = future.iter().filter(|x| x.kind != 0).map(|x| x.weight).sum();
+            let mut fut = future.clone();
+            for x in fut.iter_mut() {
+                if x.kind == 0 {
+                    x.weight = (1.0 - ev_mass).max(0.0);
+                }
+            }
+            let t = self.expected(&plans, &fut);
+            let wsum: f64 = fut.iter().map(|x| x.weight).sum::<f64>().max(1e-12);
+            let mut pb = vec![0.0; plans.len()];
+            for j in 0..fut.len() {
+                let mut bi = 0;
+                for q in 1..plans.len() {
+                    if t[q][j] < t[bi][j] {
+                        bi = q;
+                    }
+                }
+                pb[bi] += fut[j].weight;
+            }
+            // full-race times share the driven prefix; express them as remainder times
+            let gi = fut.iter().position(|x| x.kind == 0).unwrap_or(0);
+            let offset = t.iter().zip(&rem).map(|(r, b)| r[gi] - b).fold(f64::INFINITY, f64::min);
+            plans.into_iter().enumerate().map(|(q, p)| {
+                let exp: f64 = t[q].iter().zip(&fut).map(|(x, sc)| x * sc.weight).sum::<f64>() / wsum;
+                Scored { time: exp - offset, green: rem[q], p_best: pb[q] / wsum, scenario_times: t[q].clone(), plan: p }
+            }).collect()
+        };
+        rows.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap());
+        rows
     }
 
     fn candidate_plans(&self, green: &[Strategy], n_seq: usize, spread: i64, step: i64) -> Vec<Strategy> {

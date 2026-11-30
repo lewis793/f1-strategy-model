@@ -224,14 +224,17 @@ since 2025 (40 races, 692 drivers), the model, SC model and overtaking model are
 on earlier races only, then every finisher gets a pick for their own tyre sets. Every
 variant is scored against the *same* oracle (the base model corrected to the race's own
 laps); scoring each against an oracle built from itself flatters whatever it believes.
+Picks are timed as a pit wall drives them: re-planning at each neutralisation in turn,
+knowing only that one (until 2026-11-28 the re-plan saw every neutralisation of the race,
+which made time lost look ~0.4 s better than it is).
 
 | model | lap error | time lost, median | ≤ 5 s | sim Δ places | followed the model: places gained (90% interval) |
 |---|---|---|---|---|---|
-| base (default) | 0.521 s | 0.56 s | 78% | −0.49 | **+0.60** (+0.22 … +0.99) |
-| **+ practice wear calibration** | **0.515 s** | **0.26 s** | **81%** | **−0.51** | +0.59 (+0.18 … +1.00) |
-| + team tyre wear | 0.522 s | 1.07 s | 75% | −0.49 | +0.62 (+0.27 … +0.97) |
-| + per-race lap trend | 0.523 s | 1.07 s | 71% | −0.47 | +0.51 (+0.11 … +0.92) |
-| + fuel × wear | 0.519 s | 1.75 s | 70% | −0.42 | +0.58 (+0.19 … +0.99) |
+| base (default) | 0.521 s | 0.92 s | 75% | −0.45 | **+0.61** (+0.24 … +1.00) |
+| **+ practice wear calibration** | **0.515 s** | **0.50 s** | **77%** | **−0.47** | +0.60 (+0.21 … +1.01) |
+| + team tyre wear | 0.522 s | 1.51 s | 72% | −0.38 | +0.64 (+0.30 … +0.98) |
+| + per-race lap trend | 0.523 s | 1.07 s | 70% | −0.40 | +0.53 (+0.14 … +0.94) |
+| + fuel × wear | 0.519 s | 1.82 s | 68% | −0.34 | +0.52 (+0.11 … +0.93) |
 
 The last column is the check that can't flatter the model: drivers whose real compound
 sequence matched the model's pick gained **0.6 places more** (lap 1 → finish, vs drivers
@@ -242,7 +245,7 @@ such effect, so it's the whole plan that matters.
 
 **Practice calibration** (`weekend.fit_practice_wear`; `strategy --practice`, the planner's
 practice toggle) is the only change that improves every measure: paired with base it saves
-0.55 s (90% interval −1.36 … +0.31) and gains 0.03 simulated places (−0.07 … +0.01) —
+0.48 s (90% interval −1.27 … +0.37) and gains 0.02 simulated places (−0.06 … +0.01) —
 consistent, but not yet beyond noise. It uses only how lap times *rise* within each
 practice long run (one intercept per run, since practice fuel loads are unknown) to adjust
 each compound's wear rate for that weekend. The earlier version also took compound

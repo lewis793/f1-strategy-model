@@ -15,7 +15,7 @@ import pandas as pd
 import streamlit as st
 
 from f1strat import config, openf1
-from f1strat.evaluate import (ORACLE_PENALTY, actual_strategies, load_results, pit_loss_lookup,
+from f1strat.evaluate import (ORACLE_PENALTY, actual_strategies, react_plan, load_results, pit_loss_lookup,
                               race_result, realised_windows)
 from f1strat.model import LapModel
 from f1strat.position import OvertakeModel, undercut_summary
@@ -288,7 +288,7 @@ def replay_sim(sk: int, driver: str, inv_key: tuple, runs: int = 150):
     inv = Inventory({c: list(v) for c, v in inv_key})
     o_opt = Optimiser(oracle, RaceSetup(circuit, season, total, pl, track_temp=temp, inventory=inv))
     wins = realised_windows(events, sk, sc)
-    rp = o_opt.replan(pre, {"windows": wins})
+    rp = react_plan(o_opt, pre, wins)
     plans = {"actual": (cars[idx].stints, cars[idx].ages), "model pick (re-planned at SC)": (rp.stints, rp.ages),
              "best with hindsight (time)": (best.stints, best.ages)}
     ev = events[events["SessionKey"] == sk]

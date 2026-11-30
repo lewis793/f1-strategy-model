@@ -171,8 +171,22 @@ def realise_ages(plan: Strategy, inv: Inventory) -> Strategy:
 
 
 def realised_time(opt: Optimiser, plan: Strategy, windows) -> float:
-    """Time of ``plan`` in the realised race, re-planning from the first neutralisation."""
-    return float(opt.expected([plan], [{"windows": windows}])[0, 0])
+    """Time of ``plan`` in the realised race: the team re-plans at each neutralisation in
+    turn, knowing only that one (not the ones still to come), and the resulting strategy is
+    timed with all of them. (Re-planning once with every window known, as before 2026-11-28,
+    let the plan time later stops to neutralisations nobody could foresee.)"""
+    wins = sorted(tuple(w) for w in windows)
+    p = react_plan(opt, plan, wins)
+    return float(opt.evaluate(p.lengths, p.ages, {"windows": wins}).time)
+
+
+def react_plan(opt: Optimiser, plan: Strategy, windows) -> Strategy:
+    """The strategy actually driven when the team re-plans at each neutralisation in turn,
+    knowing only that one."""
+    p = plan
+    for w in sorted(tuple(w) for w in windows):
+        p = opt.replan(p, {"windows": [w]})
+    return p
 
 
 # --------------------------------------------------------------------------- 1. cost check
@@ -475,7 +489,7 @@ def _sim_yardstick(race, sk, oracle, hier, sc, overtake, acts, invs, wins, event
         plans = {"actual": (cars[idx].stints, cars[idx].ages)}
         for name, plan in (("+tyre sets +SC", model_pick), ("naive M-H at 40%", naive)):
             try:
-                rp = o_opt.replan(plan, scen)
+                rp = react_plan(o_opt, plan, scen["windows"])
             except (StopIteration, KeyError, IndexError, ValueError):
                 continue
             plans[name] = (list(rp.stints), list(rp.ages))

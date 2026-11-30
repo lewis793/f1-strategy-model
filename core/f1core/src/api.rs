@@ -331,6 +331,25 @@ pub fn uncertainty(race: &RaceIn, buf: &[f64], reps: &[Correction]) -> Result<Va
     Ok(json!({"replicates": n_ok, "labels": labels}))
 }
 
+/// Live re-planning from `lap` (next lap to be driven) given the race so far (`plan`:
+/// stints driven, the current one containing `lap`) and current neutralisation windows.
+pub fn live(race: &RaceIn, buf: &[f64], plan: &Value, lap: usize, windows: &Value) -> Result<Value, String> {
+    let opt = optimiser(race, buf)?;
+    let driven = parse_plan(plan)?;
+    let win = parse_windows(windows);
+    let scen = scenarios_for(race);
+    let rows = opt.live_options(lap, &driven, &win, scen.as_deref());
+    if rows.is_empty() {
+        return Ok(json!({"options": [], "error": "no feasible remainder"}));
+    }
+    let best = rows[0].time;
+    Ok(json!({"lap": lap, "options": rows.iter().take(race.rows).map(|r| {
+        let next: Vec<usize> = r.plan.pit_laps().into_iter().filter(|&e| e + 1 >= lap).collect();
+        json!({"label": r.plan.label(), "stints": stints_json(&r.plan.stints), "ages": r.plan.ages,
+               "next_stops": next, "gap": r3(r.time - best), "time": r.time, "green": r3(r.green), "p_best": r3(r.p_best)})
+    }).collect::<Vec<_>>()}))
+}
+
 /// Raw ranked plans (for parity tests and the Python Optimiser).
 pub fn optimise_raw(race: &RaceIn, buf: &[f64]) -> Result<Value, String> {
     let opt = optimiser(race, buf)?;
@@ -367,7 +386,13 @@ pub fn replay(race: &RaceIn, buf: &[f64], oracle: &RaceIn, windows: &Value) -> R
     let win = parse_windows(windows);
     let plan = parse_plan(&first)?;
     let best = o_opt.hindsight_best(&win);
-    let rp = o_opt.replan(&plan, &win);
+    // re-plan at each neutralisation in turn, knowing only that one (no hindsight)
+    let mut sorted = win.clone();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut rp = plan.clone();
+    for w in &sorted {
+        rp = o_opt.replan(&rp, &[*w]);
+    }
     Ok(json!({"pre": strategy_json(&plan), "best": best.map(|b| strategy_json(&b)), "replanned": strategy_json(&rp)}))
 }
 
@@ -509,6 +534,7 @@ pub fn call(input: &str, buf: &[f64]) -> String {
             "optimise" => optimise_raw(&race()?, buf),
             "hindsight" => hindsight(&race()?, buf, &v["windows"]),
             "replan" => replan(&race()?, buf, &v["plan"], &v["windows"]),
+            "live" => live(&race()?, buf, &v["plan"], v["lap"].as_u64().ok_or("live: missing lap")? as usize, &v["windows"]),
             "replay" => {
                 let oracle: RaceIn = serde_json::from_value(v["oracle"].clone()).map_err(|e| format!("bad oracle: {e}"))?;
                 replay(&race()?, buf, &oracle, &v["windows"])
