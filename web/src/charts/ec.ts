@@ -210,6 +210,9 @@ export class EC {
     const top = this.title ? 30 : 8;
     const hasLegend = this.legend && names.length > 1;
     const small = this.height < 240;
+    // Phones: no toolbox (box zoom and data view are desktop tools), tighter margins, and no
+    // drag-to-pan inside the plot, which would fight with scrolling the page.
+    const phone = typeof window !== "undefined" && window.matchMedia("(max-width: 600px)").matches;
     const feature: any = small
       ? { restore: { title: "reset" }, saveAsImage: { title: "png", backgroundColor: "#0E1014", pixelRatio: 2 } }
       : {
@@ -224,33 +227,34 @@ export class EC {
       backgroundColor: "transparent", animation: true, animationDuration: 1100, animationEasing: "cubicOut",
       animationDurationUpdate: 380, animationEasingUpdate: "cubicInOut", animationThreshold: 4000,
       textStyle: { fontFamily: MONO, color: FG },
-      title: { text: this.title, left: 4, top: 2, textStyle: { color: FG, fontFamily: MONO, fontSize: 13, fontWeight: "normal" } },
-      grid: { left: this.left, right: this.y.length > 1 ? 96 : 40, top: top + (hasLegend ? 26 : 8), bottom: this.zoom ? 68 : 44 },
+      title: { text: this.title, left: 4, top: 2, textStyle: { color: FG, fontFamily: MONO, fontSize: phone ? 12 : 13, fontWeight: "normal",
+        width: phone ? window.innerWidth - 70 : undefined, overflow: phone ? "truncate" : undefined } },
+      grid: { left: this.left, right: this.y.length > 1 ? (phone ? 70 : 96) : (phone ? 16 : 40), top: top + (hasLegend ? 26 : 8), bottom: this.zoom ? 68 : 44 },
       tooltip: { trigger: this.tooltip, confine: true, backgroundColor: BG_TIP, borderColor: AXIS,
         textStyle: { color: FG, fontFamily: MONO, fontSize: 11 },
         axisPointer: { type: "cross", lineStyle: { color: MUTED, type: "dashed" }, crossStyle: { color: MUTED },
           label: { backgroundColor: "#2A2F3A", fontFamily: MONO } } },
-      toolbox: { orient: "vertical", right: 0, top: "middle", itemSize: 12, itemGap: 9,
+      toolbox: { show: !phone, orient: "vertical", right: 0, top: "middle", itemSize: 12, itemGap: 9,
         iconStyle: { borderColor: MUTED }, emphasis: { iconStyle: { borderColor: FG } }, feature },
       xAxis: xAxes.length > 1 ? xAxes : xAxes[0],
       yAxis: this.y.length > 1 ? this.y : this.y[0],
       series, color: PALETTE,
     };
     if (hasLegend)
-      o.legend = { type: "scroll", data: names, top: top - 2, left: 4, right: 40,
+      o.legend = { type: "scroll", data: names, top: top - 2, left: 4, right: phone ? 4 : 40,
         textStyle: { color: FG, fontFamily: MONO, fontSize: 11 }, inactiveColor: "#444A55",
         pageTextStyle: { color: MUTED }, selector: [{ type: "all", title: "all" }, { type: "inverse", title: "inv" }],
         selectorLabel: { color: MUTED, borderColor: AXIS, fontFamily: MONO, fontSize: 10 }, itemWidth: 14, itemHeight: 8 };
     if (this.zoom) {
       o.dataZoom = [
-        { type: "inside", xAxisIndex: 0, filterMode: "none" },
+        ...(phone ? [] : [{ type: "inside", xAxisIndex: 0, filterMode: "none" }]),
         { type: "slider", xAxisIndex: 0, height: 14, bottom: 6, filterMode: "none", borderColor: AXIS,
           backgroundColor: "#14171D", fillerColor: "rgba(79,195,247,0.12)",
           handleStyle: { color: "#2A2F3A", borderColor: MUTED }, moveHandleSize: 4,
           dataBackground: { lineStyle: { color: AXIS }, areaStyle: { color: "#1B1F27" } },
           textStyle: { color: MUTED, fontFamily: MONO, fontSize: 10 } },
       ];
-      if (this.zoom === "xy")
+      if (this.zoom === "xy" && !phone)
         o.dataZoom.push({ type: "inside", yAxisIndex: 0, filterMode: "none", zoomOnMouseWheel: "shift",
           moveOnMouseMove: false });
     }

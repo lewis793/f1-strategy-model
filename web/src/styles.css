@@ -75,10 +75,80 @@ h4 { margin: 0 0 8px; font-size: 14px; }
 .flex > .field { flex: 1 1 140px; min-width: 0; max-width: 100%; }
 .row > *, .card, .tbl-wrap { min-width: 0; max-width: 100%; }
 @media (max-width: 1100px) { .row, .row.r54, .row.r32, .row.r13 { grid-template-columns: 1fr; } }
+.mhead, .sheet-head, .sheet-veil, .lbl-short { display: none; }
+
+/* ------------------------------------------------------------------ phones and small tablets
+   Results first: a slim top bar, the race controls in a sheet that slides up from "Settings",
+   and the pages as a tab bar along the bottom where the thumb is. */
 @media (max-width: 820px) {
-  .app { grid-template-columns: 1fr; }
-  .side { position: static; height: auto; }
+  .app { display: block; }
+  .mhead {
+    position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    height: 52px; padding: 0 14px; background: rgba(14, 16, 20, .92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line);
+  }
+  .mhead-btn { padding: 8px 12px; border-radius: 9px; font-size: 13px; font-weight: 600; }
+  .mhead-btn:active { transform: scale(.97); }
+
+  .side {
+    position: fixed; z-index: 50; left: 0; right: 0; bottom: 0; top: auto; height: auto; max-height: 86vh; max-height: 86dvh;
+    padding: 0 16px calc(20px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--line-2);
+    border-radius: 18px 18px 0 0; box-shadow: 0 -20px 50px #000a; overscroll-behavior: contain;
+    transform: translateY(105%); visibility: hidden; transition: transform .32s cubic-bezier(.2, .8, .2, 1), visibility 0s .32s;
+  }
+  .side.open { transform: none; visibility: visible; transition: transform .32s cubic-bezier(.2, .8, .2, 1); }
+  .side > .brand { display: none; }
+  .sheet-head {
+    position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between;
+    margin: 0 -16px; padding: 18px 16px 12px; background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  .sheet-head::before { content: ""; position: absolute; top: 7px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--line-2); }
+  .sheet-head b { font-size: 15px; }
+  .sheet-head .btn { padding: 7px 16px; border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
+  .sheet-veil { display: block; position: fixed; inset: 0; z-index: 45; background: #0009; opacity: 0; pointer-events: none; transition: opacity .25s; }
+  .sheet-veil.on { opacity: 1; pointer-events: auto; }
+  html.sheet-open, html.sheet-open body { overflow: hidden; }
+
+  /* bigger touch targets in the sheet */
+  .side select, .side input[type="number"] { padding: 10px 11px; font-size: 16px; }
+  .side .seg button { padding: 8px 12px; }
+  .side .toggle { min-height: 32px; }
+
+  .main { padding: 0 14px calc(84px + env(safe-area-inset-bottom)); }
+  .topnav {
+    position: fixed; z-index: 30; top: auto; bottom: 0; left: 0; right: 0; margin: 0; gap: 0;
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); background: rgba(19, 22, 28, .96); backdrop-filter: blur(12px);
+    border-top: 1px solid var(--line);
+  }
+  .topnav .sp { display: none; }
+  .topnav a {
+    position: relative; flex-direction: column; justify-content: center; gap: 4px; padding: 7px 2px 5px; border-radius: 10px;
+    font-size: 11px; font-weight: 600; color: var(--muted); text-align: center; -webkit-tap-highlight-color: transparent;
+  }
+  .topnav a svg { width: 20px; height: 20px; }
+  .topnav a:hover { background: none; }
+  .topnav a.on { background: none; box-shadow: none; color: var(--fg); }
+  .topnav a.on::before { content: ""; position: absolute; top: -6px; left: 30%; right: 30%; height: 2px; border-radius: 0 0 2px 2px; background: var(--accent); }
+  .topnav a.on svg { color: var(--accent); }
+  .topnav a:has(.lbl-short) .lbl { display: none; }
+  .lbl-short { display: inline; }
+
+  h1 { font-size: 22px; margin: 16px 0 10px; }
+  h2 { font-size: 16px; margin: 22px 0 8px; }
+  .note { font-size: 13px; }
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+  .metric { padding: 8px 10px; border-radius: 9px; }
+  .metric .k { font-size: 11px; }
+  .metric .v { font-size: 16px; margin-top: 2px; }
+  .card { padding: 8px 6px 2px; border-radius: 10px; }
+  .tbl-wrap { border-radius: 9px; -webkit-overflow-scrolling: touch; }
+  table { font-size: 12.5px; }
+  th, td { padding: 8px 9px; }
+  .tabs { overflow-x: auto; scrollbar-width: none; }
+  .tabs button { flex: none; padding: 10px 12px; }
+  .pop-panel { position: fixed; left: 12px !important; right: 12px !important; top: auto; bottom: calc(76px + env(safe-area-inset-bottom)); width: auto; max-width: none; max-height: 60vh; overflow: auto; }
 }
+
 
 /* ------------------------------------------------------------------ metrics */
 .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 10px; margin: 4px 0 18px; }
